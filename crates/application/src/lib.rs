@@ -1,5 +1,8 @@
 //! Casos de uso. Esta capa depende del dominio, nunca de la interfaz gráfica.
 
+pub mod insights;
+pub mod statements;
+
 use finanzas_domain::{
     BankOffer, BudgetSummary, CategoryBudget, CategoryRule, LocalDate, Money, Movement,
     MovementKind, PortfolioHolding, Reconciliation, SavingsGoal, Subscription,

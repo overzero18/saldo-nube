@@ -4,6 +4,19 @@ Este archivo se actualiza en cada cambio funcional, técnico o de seguridad.
 
 ## Sin publicar
 
+### Añadido — 2026-12-07 (segunda tanda de mejoras)
+
+- Resumen por mes con selector (◀ ▶ y «Hoy»): ingresos, gastos y balance del mes elegido, con variación frente al mes anterior solo cuando existe una base real (si el mes anterior no tiene importe se indica «sin datos»). El saldo acumulado se mantiene como indicador aparte y las barras por categoría pasan a ser del mes.
+- Gráfico de evolución de los últimos 6 meses (ingresos frente a gastos) dibujado con la propia interfaz, sin dependencias.
+- Previsión de pagos a 6 meses en Suscripciones: parte del saldo acumulado y descuenta las suscripciones guardadas, con la advertencia visible de que es una estimación sin ingresos futuros. Las fechas al final de mes se ajustan (31 de enero + 1 mes = 28/29 de febrero).
+- Dividir un movimiento en 2 o 3 categorías. Las partes deben sumar exactamente el original; primero se guardan las partes de forma atómica y solo después se elimina el original, de modo que un fallo nunca pierde datos. Las partes heredan cuenta, tipo y fecha; la conciliación del original se retira.
+- Importación de extractos QIF y OFX/QFX además de CSV, con la misma vista previa, detección de duplicados y sugerencia de categoría por reglas. El importador acepta importes `1.234,56` y `1,234.56`, detecta si las fechas QIF son día/mes o mes/día (y avisa si es ambiguo), lee archivos Latin-1 y rechaza archivos de más de 10 MB o de más de 20.000 movimientos. Lo importado queda en la cuenta «importado» y, si no se puede clasificar, en «sin categoría».
+- Cartera y comparación de cuentas pasan de listas de texto a tablas, con totales de la cartera y color según el resultado.
+
+### Técnico — 2026-12-07 (segunda tanda)
+
+- Nuevos módulos `insights` y `statements` en la capa de aplicación, sin dependencias nuevas, con 17 pruebas (52 en el workspace). No cambian el esquema, las migraciones ni el cifrado.
+
 ### Cambiado — 2026-12-07 (rediseño de la interfaz)
 
 - Interfaz rehecha tras comparar con Actual Budget, HomeBank, Money Manager Ex y los paneles de Simplifi y Monarch: cada sección del menú es ahora una página real (Resumen, Movimientos, Suscripciones, Presupuestos y ahorro, Cuentas, Cartera) y los formularios pasan a ventanas modales en lugar de apilarse sobre el contenido.

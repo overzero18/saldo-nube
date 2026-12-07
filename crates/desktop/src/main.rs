@@ -1,4 +1,9 @@
 //! Punto de entrada de escritorio. No abre red ni persiste datos sin desbloqueo explícito.
+use finanzas_application::insights::{
+    SplitError, forecast_subscriptions, month_expenses_by_category, month_summary, monthly_series,
+    percent_change, shift_month, split_movement,
+};
+use finanzas_application::statements::{preview_ofx, preview_qif};
 use finanzas_application::{
     CsvPreview, LedgerRepository, beneficiaries, calculate_current_summary,
     change_category_rule_state, export_movements_csv, filter_movements_advanced, preview_csv,
@@ -37,6 +42,9 @@ pub fn build_window() -> Result<AppWindow, slint::PlatformError> {
     window.set_bank_date_input(today.clone().into());
     window.set_budget_year_input(today[0..4].into());
     window.set_budget_month_input(today[5..7].trim_start_matches('0').into());
+    window.set_view_year(today[0..4].parse().unwrap_or(2026));
+    window.set_view_month(today[5..7].parse().unwrap_or(1));
+    window.set_month_label(month_label(window.get_view_year(), window.get_view_month()).into());
     // Deja que el compositor ajuste la ventana al área útil del monitor al arrancar.
     // No es pantalla completa: conserva la barra del sistema y los controles de ventana.
     window.window().set_maximized(true);
@@ -56,6 +64,141 @@ pub fn build_window() -> Result<AppWindow, slint::PlatformError> {
         }
     });
     let ledger = Rc::new(RefCell::new(None::<SqlCipherLedger>));
+    let month_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_change_month(move |delta| {
+        let Some(w) = weak.upgrade() else { return };
+        let (year, month) = shift_month(
+            w.get_view_year().clamp(1, 9999) as u16,
+            w.get_view_month().clamp(1, 12) as u8,
+            delta,
+        );
+        w.set_view_year(i32::from(year));
+        w.set_view_month(i32::from(month));
+        if let Some(active) = month_ledger.borrow().as_ref() {
+            refresh_dashboard(&w, active);
+        } else {
+            w.set_month_label(month_label(i32::from(year), i32::from(month)).into());
+        }
+    });
+    let current_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_current_month(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let today = today_iso();
+        w.set_view_year(today[0..4].parse().unwrap_or(2026));
+        w.set_view_month(today[5..7].parse().unwrap_or(1));
+        if let Some(active) = current_ledger.borrow().as_ref() {
+            refresh_dashboard(&w, active);
+        }
+    });
+    let prepare_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_prepare_split(move |number| {
+        let Some(w) = weak.upgrade() else { return };
+        let active = prepare_ledger.borrow();
+        let Some(active) = active.as_ref() else {
+            w.set_unlock_open(true);
+            w.set_unlock_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let Some(movement) = parse_movement_position(number.as_str())
+            .ok()
+            .and_then(|position| {
+                movement_at_position(active.list_movements().unwrap_or_default(), position)
+            })
+        else {
+            return;
+        };
+        w.set_split_original_text(
+            format!(
+                "Movimiento n.º {} · {} · {} · {}",
+                number.trim(),
+                movement.occurred_on.to_iso8601(),
+                movement.description,
+                money(movement.amount)
+            )
+            .into(),
+        );
+        w.set_split_category_1(movement.category.clone().into());
+        for setter in [
+            AppWindow::set_split_amount_1,
+            AppWindow::set_split_amount_2,
+            AppWindow::set_split_amount_3,
+            AppWindow::set_split_category_2,
+            AppWindow::set_split_category_3,
+        ] {
+            setter(&w, "".into());
+        }
+        w.set_split_status("".into());
+        w.set_split_open(true);
+    });
+    let split_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_split_movement(move |number, c1, a1, c2, a2, c3, a3| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut active = split_ledger.borrow_mut();
+        let Some(active) = active.as_mut() else {
+            w.set_split_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let Some(original) = parse_movement_position(number.as_str())
+            .ok()
+            .and_then(|position| {
+                movement_at_position(active.list_movements().unwrap_or_default(), position)
+            })
+        else {
+            w.set_split_status("Selecciona un movimiento válido".into());
+            return;
+        };
+        let mut parts = Vec::new();
+        for (category, amount, required) in [
+            (c1.to_string(), a1.to_string(), true),
+            (c2.to_string(), a2.to_string(), true),
+            (c3.to_string(), a3.to_string(), false),
+        ] {
+            if !required && category.trim().is_empty() && amount.trim().is_empty() {
+                continue;
+            }
+            match parse_amount(&amount) {
+                Ok(value) => parts.push((category, value)),
+                Err(error) => {
+                    w.set_split_status(error.into());
+                    return;
+                }
+            }
+        }
+        let total: i64 = parts.iter().map(|(_, amount)| amount.cents()).sum();
+        if total != original.amount.cents() {
+            w.set_split_status(
+                format!(
+                    "Las partes suman {} y el movimiento tiene {}",
+                    money(Money::from_cents(total)),
+                    money(original.amount)
+                )
+                .into(),
+            );
+            return;
+        }
+        let mut counter = 0u32;
+        let result = split_movement(active, &original.id, &parts, || {
+            counter += 1;
+            format!("{}-{counter}", movement_id())
+        });
+        match result {
+            Ok(_) => {
+                w.set_split_status("".into());
+                w.set_split_open(false);
+                w.set_selected_movement_number("".into());
+                refresh_dashboard(&w, active);
+            }
+            Err(SplitError::NotFound) => w.set_split_status("No se encontró el movimiento".into()),
+            Err(SplitError::Invalid(message)) => w.set_split_status(message.into()),
+            Err(SplitError::Storage(_)) => w.set_split_status(
+                "No se pudo completar la división. Revisa la lista de movimientos".into(),
+            ),
+        }
+    });
     let export_ledger = Rc::clone(&ledger);
     let weak = window.as_weak();
     window.on_export_csv(move |path| {
@@ -141,18 +284,25 @@ pub fn build_window() -> Result<AppWindow, slint::PlatformError> {
             w.set_csv_status("Desbloquea primero tu espacio local".into());
             return;
         };
-        let csv = match fs::read_to_string(path.as_str()) {
+        let text_file = match read_statement_file(path.as_str()) {
             Ok(value) => value,
-            Err(_) => {
-                w.set_csv_status("No se pudo leer el CSV local".into());
+            Err(message) => {
+                w.set_csv_status(message.into());
                 return;
             }
         };
-        let preview = preview_csv(
-            &csv,
-            &active.list_movements().unwrap_or_default(),
-            &active.list_category_rules().unwrap_or_default(),
-        );
+        let existing = active.list_movements().unwrap_or_default();
+        let rules = active.list_category_rules().unwrap_or_default();
+        let extension = std::path::Path::new(path.as_str())
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        let preview = match extension.as_str() {
+            "qif" => preview_qif(&text_file, &existing, &rules),
+            "ofx" | "qfx" => preview_ofx(&text_file, &existing, &rules),
+            _ => preview_csv(&text_file, &existing, &rules),
+        };
         let text = format!(
             "Movimientos válidos: {} · duplicados omitidos: {}\nCategorías propuestas:\n{}\nErrores:\n{}",
             preview.movements.len(),
@@ -751,11 +901,7 @@ fn build_bank_offer(
 
 fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
     if let Ok(Ok(summary)) = calculate_current_summary(ledger) {
-        window.set_income_value(money(summary.income).into());
-        window.set_expense_value(money(summary.expenses).into());
-        let balance = summary.balance().unwrap_or(Money::ZERO);
-        window.set_balance_value(money(balance).into());
-        window.set_savings_rate_value(savings_rate(summary.income, balance).into());
+        window.set_accumulated_value(money(summary.balance().unwrap_or(Money::ZERO)).into());
     }
     if let Ok(movements) = ledger.list_movements() {
         let recent = movements.first().map_or_else(
@@ -773,6 +919,7 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
         } else {
             format!("{} en total", movements.len()).into()
         });
+        refresh_month_view(window, ledger, &movements);
         let reconciled = reconciled_ids(ledger);
         window.set_movement_rows(ModelRc::new(VecModel::from(movement_rows(
             &movements,
@@ -793,9 +940,6 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
                 *total = total.checked_add(movement.amount).unwrap_or(*total);
             }
         }
-        window.set_category_bars(ModelRc::new(VecModel::from(category_bars(
-            &expenses_by_category,
-        ))));
         let analysis = expenses_by_category
             .iter()
             .map(|(category, total)| format!("{category}: {}", money(*total)))
@@ -858,6 +1002,35 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             &subscriptions,
         ))));
         window.set_subscription_total_text(monthly_cost_text(&subscriptions).into());
+        let today = LocalDate::from_iso8601(&today_iso())
+            .unwrap_or_else(|_| LocalDate::new(2026, 1, 1).expect("fecha de respaldo válida"));
+        let horizon = finanzas_application::insights::add_months(today, 6);
+        let balance = calculate_current_summary(ledger)
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|summary| summary.balance())
+            .unwrap_or(Money::ZERO);
+        let forecast = forecast_subscriptions(&subscriptions, today, horizon, balance);
+        window.set_forecast_rows(ModelRc::new(VecModel::from(
+            forecast
+                .iter()
+                .map(|item| ForecastRow {
+                    date: item.date.to_iso8601().into(),
+                    name: item.name.clone().into(),
+                    amount: money(item.amount).into(),
+                    balance: money(item.balance_after).into(),
+                    negative: item.balance_after.cents() < 0,
+                })
+                .collect::<Vec<_>>(),
+        )));
+        window.set_forecast_note(
+            format!(
+                "Estimación: parte del saldo acumulado actual ({}) y solo descuenta las suscripciones guardadas hasta {}. No prevé ingresos ni otros gastos.",
+                money(balance),
+                horizon.to_iso8601()
+            )
+            .into(),
+        );
         window.set_subscription_list_text(if list.is_empty() {
             "No hay suscripciones guardadas.".into()
         } else {
@@ -944,6 +1117,33 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let rows = holdings
+            .iter()
+            .map(|holding| {
+                let result = holding.result();
+                HoldingRow {
+                    account: holding.account_id.clone().into(),
+                    name: holding.name.clone().into(),
+                    symbol: holding.symbol.clone().into(),
+                    invested: money(holding.invested).into(),
+                    value: money(holding.current_value).into(),
+                    result: result.map(money).unwrap_or_else(|| "—".into()).into(),
+                    positive: result.is_none_or(|value| value.cents() >= 0),
+                }
+            })
+            .collect::<Vec<_>>();
+        let invested: i64 = holdings.iter().map(|h| h.invested.cents()).sum();
+        let value: i64 = holdings.iter().map(|h| h.current_value.cents()).sum();
+        window.set_holding_total_text(
+            format!(
+                "Total: invertido {} · valor {} · resultado {}",
+                money(Money::from_cents(invested)),
+                money(Money::from_cents(value)),
+                money(Money::from_cents(value - invested))
+            )
+            .into(),
+        );
+        window.set_holding_rows(ModelRc::new(VecModel::from(rows)));
         window.set_holding_list_text(if list.is_empty() {
             "No hay posiciones anotadas.".into()
         } else {
@@ -966,6 +1166,19 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
+        window.set_bank_rows(ModelRc::new(VecModel::from(
+            offers
+                .iter()
+                .map(|offer| BankOfferRow {
+                    institution: offer.institution.clone().into(),
+                    product: offer.product.clone().into(),
+                    fee: format!("{} / mes", money(offer.monthly_fee)).into(),
+                    checked: offer.checked_on.to_iso8601().into(),
+                    notes: offer.notes.clone().into(),
+                    source: offer.official_source.clone().into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
         window.set_bank_list_text(if list.is_empty() {
             "No hay comparativas anotadas.".into()
         } else {
@@ -1167,6 +1380,122 @@ fn movement_rows(
         .collect()
 }
 
+const MONTHS_ES: [&str; 12] = [
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+];
+
+fn month_label(year: i32, month: i32) -> String {
+    let name = MONTHS_ES
+        .get((month.clamp(1, 12) - 1) as usize)
+        .copied()
+        .unwrap_or("");
+    format!("{name} {year}")
+}
+
+fn month_short(month: u8) -> String {
+    MONTHS_ES
+        .get(usize::from(month.clamp(1, 12)) - 1)
+        .map_or_else(String::new, |name| name[..3].to_lowercase())
+}
+
+/// Texto de variación frente al mes anterior; vacío de comparación si no hay base real.
+fn delta_hint(current: Money, previous: Money, previous_month: u8) -> String {
+    match percent_change(current, previous) {
+        Some(change) => format!(
+            "{} {} % vs {}",
+            if change >= 0.0 { "▲" } else { "▼" },
+            change.abs().round() as i64,
+            month_short(previous_month)
+        ),
+        None => format!("sin datos en {}", month_short(previous_month)),
+    }
+}
+
+/// Rellena todo lo que depende del mes visible: indicadores, categorías y evolución.
+fn refresh_month_view(window: &AppWindow, _ledger: &SqlCipherLedger, movements: &[Movement]) {
+    let year = window.get_view_year().clamp(1, 9999) as u16;
+    let month = window.get_view_month().clamp(1, 12) as u8;
+    let (today_year, today_month) = {
+        let today = today_iso();
+        (
+            today[0..4].parse::<u16>().unwrap_or(year),
+            today[5..7].parse::<u8>().unwrap_or(month),
+        )
+    };
+    window.set_month_label(month_label(i32::from(year), i32::from(month)).into());
+    window.set_viewing_current_month(year == today_year && month == today_month);
+    let current = month_summary(movements, year, month);
+    let (previous_year, previous_month) = shift_month(year, month, -1);
+    let previous = month_summary(movements, previous_year, previous_month);
+    window.set_income_value(money(current.income).into());
+    window.set_expense_value(money(current.expenses).into());
+    window.set_balance_value(money(current.balance()).into());
+    window.set_savings_rate_value(savings_rate(current.income, current.balance()).into());
+    window.set_income_hint(delta_hint(current.income, previous.income, previous_month).into());
+    window.set_expense_hint(delta_hint(current.expenses, previous.expenses, previous_month).into());
+
+    let by_category = month_expenses_by_category(movements, year, month)
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    window.set_category_bars(ModelRc::new(VecModel::from(category_bars(&by_category))));
+
+    let series = monthly_series(movements, year, month, 6);
+    let max = series
+        .iter()
+        .flat_map(|item| [item.income.cents(), item.expenses.cents()])
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    window.set_trend_bars(ModelRc::new(VecModel::from(
+        series
+            .iter()
+            .map(|item| TrendBar {
+                label: month_short(item.month).into(),
+                income: money_compact(item.income).into(),
+                expense: money_compact(item.expenses).into(),
+                income_ratio: (item.income.cents().max(0) as f64 / max as f64) as f32,
+                expense_ratio: (item.expenses.cents().max(0) as f64 / max as f64) as f32,
+                current: item.year == year && item.month == month,
+            })
+            .collect::<Vec<_>>(),
+    )));
+}
+
+/// Importe sin céntimos ni símbolo para los pies del gráfico: «2.450».
+fn money_compact(value: Money) -> String {
+    group_thousands(value.cents().unsigned_abs() / 100)
+}
+
+/// Lee un extracto local como texto. Si no es UTF-8 (muchos bancos exportan en
+/// Windows-1252/Latin-1) se decodifica byte a byte. Rechaza archivos enormes.
+fn read_statement_file(path: &str) -> Result<String, String> {
+    const MAX_BYTES: u64 = 10 * 1024 * 1024;
+    let metadata = fs::metadata(path).map_err(|_| "No se pudo leer el archivo local".to_owned())?;
+    if metadata.len() > MAX_BYTES {
+        return Err("El archivo supera 10 MB; divídelo en partes".to_owned());
+    }
+    let bytes = fs::read(path).map_err(|_| "No se pudo leer el archivo local".to_owned())?;
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => error
+            .into_bytes()
+            .iter()
+            .map(|byte| char::from(*byte))
+            .collect(),
+    })
+}
+
 fn percent_text(ratio: f64) -> String {
     format!("{} %", (ratio * 100.0).round() as i64)
 }
@@ -1291,8 +1620,8 @@ fn money_input(value: Money) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Money, civil_from_days, group_thousands, money, money_input, parse_amount,
-        parse_movement_position, savings_rate,
+        Money, civil_from_days, delta_hint, group_thousands, money, money_compact, money_input,
+        month_label, month_short, parse_amount, parse_movement_position, savings_rate,
     };
 
     #[test]
@@ -1342,6 +1671,26 @@ mod tests {
         assert_eq!(civil_from_days(19_723), "2024-01-01");
         assert_eq!(civil_from_days(19_782), "2024-02-29");
         assert_eq!(civil_from_days(20_794), "2026-12-07");
+    }
+
+    #[test]
+    fn month_names_and_deltas_are_in_spanish_and_honest() {
+        assert_eq!(month_label(2026, 12), "Diciembre 2026");
+        assert_eq!(month_label(2026, 1), "Enero 2026");
+        assert_eq!(month_short(11), "nov");
+        assert_eq!(
+            delta_hint(Money::from_cents(150), Money::from_cents(100), 11),
+            "▲ 50 % vs nov"
+        );
+        assert_eq!(
+            delta_hint(Money::from_cents(50), Money::from_cents(100), 11),
+            "▼ 50 % vs nov"
+        );
+        assert_eq!(
+            delta_hint(Money::from_cents(50), Money::ZERO, 11),
+            "sin datos en nov"
+        );
+        assert_eq!(money_compact(Money::from_cents(245_050)), "2.450");
     }
 
     #[test]

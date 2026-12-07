@@ -42,6 +42,42 @@ export struct GoalRow {
     ratio: float,
 }
 
+export struct TrendBar {
+    label: string,
+    income: string,
+    expense: string,
+    income-ratio: float,
+    expense-ratio: float,
+    current: bool,
+}
+
+export struct ForecastRow {
+    date: string,
+    name: string,
+    amount: string,
+    balance: string,
+    negative: bool,
+}
+
+export struct HoldingRow {
+    account: string,
+    name: string,
+    symbol: string,
+    invested: string,
+    value: string,
+    result: string,
+    positive: bool,
+}
+
+export struct BankOfferRow {
+    institution: string,
+    product: string,
+    fee: string,
+    checked: string,
+    notes: string,
+    source: string,
+}
+
 // ── Tema único: los componentes leen los colores de aquí ───────────────────
 export global Theme {
     in-out property <bool> dark: true;
@@ -321,6 +357,13 @@ export component AppWindow inherits Window {
     in-out property <string> expense-value: "0,00 €";
     in-out property <string> balance-value: "0,00 €";
     in-out property <string> savings-rate-value: "—";
+    in-out property <string> accumulated-value: "0,00 €";
+    in-out property <string> income-hint: "";
+    in-out property <string> expense-hint: "";
+    in-out property <string> month-label: "";
+    in-out property <bool> viewing-current-month: true;
+    in-out property <int> view-year: 2026;
+    in-out property <int> view-month: 1;
     in-out property <string> period-label: "Todos tus movimientos";
     in-out property <string> recent-text: "Aún no hay movimientos. Añade el primero cuando estés listo.";
     in-out property <string> movement-list-text: "Todavía no hay movimientos guardados.";
@@ -389,8 +432,27 @@ export component AppWindow inherits Window {
     in-out property <[SubscriptionRow]> subscription-rows;
     in-out property <[BudgetRow]> budget-rows;
     in-out property <[GoalRow]> goal-rows;
+    in-out property <[TrendBar]> trend-bars;
+    in-out property <[ForecastRow]> forecast-rows;
+    in-out property <string> forecast-note: "";
+    in-out property <[HoldingRow]> holding-rows;
+    in-out property <string> holding-total-text: "";
+    in-out property <[BankOfferRow]> bank-rows;
+    in-out property <bool> split-open: false;
+    in-out property <string> split-original-text: "";
+    in-out property <string> split-category-1: "";
+    in-out property <string> split-category-2: "";
+    in-out property <string> split-category-3: "";
+    in-out property <string> split-amount-1: "";
+    in-out property <string> split-amount-2: "";
+    in-out property <string> split-amount-3: "";
+    in-out property <string> split-status: "";
 
     callback toggle-theme();
+    callback change-month(int);
+    callback current-month();
+    callback prepare-split(string);
+    callback split-movement(string, string, string, string, string, string, string);
     callback navigate(int);
     callback unlock(string, string);
     callback save-movement(int, string, string, string, string, string);
@@ -476,11 +538,19 @@ export component AppWindow inherits Window {
                         font-size: 28px;
                         font-weight: 700;
                     }
-                    Text { text: root.period-label; color: Theme.muted; font-size: 14px; }
+                    if active-section == 0 : HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        ActionButton { label: "◀"; min-width: 36px; height: 30px; clicked => { root.change-month(-1); } }
+                        Text { text: root.month-label; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; min-width: 150px; }
+                        ActionButton { label: "▶"; min-width: 36px; height: 30px; clicked => { root.change-month(1); } }
+                        ActionButton { label: "Hoy"; min-width: 60px; height: 30px; enabled: !root.viewing-current-month; clicked => { root.current-month(); } }
+                    }
+                    if active-section == 1 : Text { text: root.period-label; color: Theme.muted; font-size: 14px; }
                 }
-                if active-section == 1 : ActionButton { label: "Importar CSV"; clicked => { if (root.require-unlocked(true)) { root.csv-import-open = true; root.csv-status = ""; } } }
+                if active-section == 1 : ActionButton { label: "Importar"; clicked => { if (root.require-unlocked(true)) { root.csv-import-open = true; root.csv-status = ""; } } }
                 if active-section == 1 : ActionButton { label: "Exportar CSV"; clicked => { if (root.require-unlocked(true)) { root.export-open = true; root.export-status = ""; } } }
-                if active-section == 2 : ActionButton { label: "+ Suscripción"; primary: true; clicked => { if (root.require-unlocked(true)) { root.subscription-form-open = true; root.subscription-status = ""; } } }
+                if active-section == 2 : ActionButton { label: "+ Suscripción"; primary: true; min-width: 140px; clicked => { if (root.require-unlocked(true)) { root.subscription-form-open = true; root.subscription-status = ""; } } }
                 if active-section == 3 : ActionButton { label: "+ Presupuesto u objetivo"; primary: true; min-width: 190px; clicked => { if (root.require-unlocked(true)) { root.planning-open = true; root.planning-status = ""; } } }
                 if active-section == 4 || active-section == 5 : ActionButton { label: "+ Anotar"; primary: true; clicked => { if (root.require-unlocked(true)) { root.portfolio-open = true; root.holding-status = ""; } } }
                 if active-section == 0 || active-section == 1 : ActionButton {
@@ -499,10 +569,40 @@ export component AppWindow inherits Window {
                     alignment: start;
                     HorizontalLayout {
                         spacing: 14px;
-                        Kpi { title: "Ingresos"; value: income-value; hint: "acumulado"; accent: Theme.income; horizontal-stretch: 1; }
-                        Kpi { title: "Gastos"; value: expense-value; hint: "acumulado"; accent: Theme.expense; horizontal-stretch: 1; }
-                        Kpi { title: "Disponible"; value: balance-value; hint: "ingresos − gastos"; accent: Theme.blue; horizontal-stretch: 1; }
-                        Kpi { title: "Tasa de ahorro"; value: savings-rate-value; hint: "del ingreso acumulado"; accent: Theme.warn; horizontal-stretch: 1; }
+                        Kpi { title: "Ingresos"; value: income-value; hint: income-hint; accent: Theme.income; horizontal-stretch: 1; }
+                        Kpi { title: "Gastos"; value: expense-value; hint: expense-hint; accent: Theme.expense; horizontal-stretch: 1; }
+                        Kpi { title: "Balance del mes"; value: balance-value; hint: "tasa de ahorro " + savings-rate-value; accent: Theme.blue; horizontal-stretch: 1; }
+                        Kpi { title: "Saldo acumulado"; value: accumulated-value; hint: "todos los movimientos"; accent: Theme.warn; horizontal-stretch: 1; }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 14px;
+                                SectionTitle { text: "Evolución"; note: "últimos 6 meses"; horizontal-stretch: 1; }
+                                Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 2px; background: Theme.income; }
+                                Text { text: "Ingresos"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                Rectangle { width: 10px; height: 10px; y: 4px; border-radius: 2px; background: Theme.expense; }
+                                Text { text: "Gastos"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                for t in trend-bars : VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Rectangle {
+                                        height: 120px;
+                                        background: t.current ? Theme.blue.with-alpha(0.07) : #00000000;
+                                        border-radius: 8px;
+                                        Rectangle { x: parent.width / 2 - 22px; width: 20px; height: max(2px, parent.height * max(0.0, min(1.0, t.income-ratio))); y: parent.height - self.height; border-radius: 4px; background: Theme.income; }
+                                        Rectangle { x: parent.width / 2 + 2px; width: 20px; height: max(2px, parent.height * max(0.0, min(1.0, t.expense-ratio))); y: parent.height - self.height; border-radius: 4px; background: Theme.expense; }
+                                    }
+                                    Text { text: t.label; color: t.current ? Theme.text : Theme.muted; font-size: 12px; font-weight: t.current ? 700 : 400; horizontal-alignment: center; }
+                                    Text { text: t.income + " / " + t.expense; color: Theme.muted; font-size: 11px; horizontal-alignment: center; overflow: elide; }
+                                }
+                            }
+                        }
                     }
                     HorizontalLayout {
                         spacing: 14px;
@@ -512,8 +612,8 @@ export component AppWindow inherits Window {
                                 padding: 18px;
                                 spacing: 12px;
                                 alignment: start;
-                                SectionTitle { text: "Gastos por categoría"; note: "todo el histórico"; }
-                                if category-bars.length == 0 : EmptyState { title: "Sin gastos todavía"; body: "Cuando registres gastos verás aquí en qué categorías se va tu dinero."; }
+                                SectionTitle { text: "Gastos por categoría"; note: "del mes seleccionado"; }
+                                if category-bars.length == 0 : EmptyState { title: "Sin gastos este mes"; body: "Cuando registres gastos verás aquí en qué categorías se va tu dinero."; }
                                 for bar in category-bars : VerticalLayout {
                                     spacing: 5px;
                                     HorizontalLayout {
@@ -661,9 +761,10 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
+                    if !delete-confirmation-open : ActionButton { label: "Dividir"; enabled: !selected-movement-number.is-empty; clicked => { root.prepare-split(root.selected-movement-number); } }
                     if !delete-confirmation-open : ActionButton { label: "Editar"; enabled: !selected-movement-number.is-empty; clicked => { root.edit-movement(root.selected-movement-number); } }
                     if !delete-confirmation-open : ActionButton { label: "Conciliar"; enabled: !selected-movement-number.is-empty; accent: Theme.income; clicked => { root.set-movement-reconciled(root.selected-movement-number, true); } }
-                    if !delete-confirmation-open : ActionButton { label: "Deshacer conciliación"; min-width: 170px; enabled: !selected-movement-number.is-empty; clicked => { root.set-movement-reconciled(root.selected-movement-number, false); } }
+                    if !delete-confirmation-open : ActionButton { label: "Deshacer conc."; min-width: 120px; enabled: !selected-movement-number.is-empty; clicked => { root.set-movement-reconciled(root.selected-movement-number, false); } }
                     if !delete-confirmation-open : ActionButton { label: "Eliminar"; enabled: !selected-movement-number.is-empty; accent: Theme.expense; clicked => { root.pending-delete-number = root.selected-movement-number; root.delete-confirmation-open = true; root.delete-status = ""; } }
                     if delete-confirmation-open : Text {
                         text: "¿Eliminar el movimiento n.º " + pending-delete-number + "? No se puede deshacer.";
@@ -713,6 +814,31 @@ export component AppWindow inherits Window {
                     }
                     Rectangle { height: 1px; background: Theme.border; }
                     Text { text: subscription-total-text; color: Theme.muted; font-size: 13px; }
+                }
+            }
+            if active-section == 2 : Card {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 6px;
+                    SectionTitle { text: "Previsión de pagos"; note: "estimación a 6 meses"; }
+                    Text { text: forecast-note; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                    if forecast-rows.length == 0 : EmptyState { vertical-stretch: 1; title: "Sin pagos previstos"; body: "Cuando haya suscripciones registradas verás aquí cuánto bajaría tu saldo."; }
+                    if forecast-rows.length > 0 : ListView {
+                        vertical-stretch: 1;
+                        for f in forecast-rows : Rectangle {
+                            height: 32px;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 12px;
+                                Text { text: f.date; width: 100px; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                Text { text: f.name; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                Text { text: "-" + f.amount; width: 100px; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
+                                Text { text: "saldo " + f.balance; width: 150px; color: f.negative ? Theme.expense : Theme.muted; font-size: 13px; font-weight: f.negative ? 700 : 400; vertical-alignment: center; horizontal-alignment: right; }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -778,9 +904,39 @@ export component AppWindow inherits Window {
                     Card {
                         VerticalLayout {
                             padding: 18px;
-                            spacing: 10px;
+                            spacing: 8px;
+                            alignment: start;
                             SectionTitle { text: "Comparación de cuentas"; note: "datos anotados a mano con su fuente oficial"; }
-                            Text { text: bank-list-text; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                            if bank-rows.length == 0 : EmptyState { title: "Sin comparativas"; body: "Anota una cuenta con su comisión y la URL oficial para compararla con otras."; }
+                            if bank-rows.length > 0 : HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 12px;
+                                Text { text: "ENTIDAD"; width: 150px; color: Theme.muted; font-size: 12px; font-weight: 700; }
+                                Text { text: "PRODUCTO"; width: 170px; color: Theme.muted; font-size: 12px; font-weight: 700; }
+                                Text { text: "COMISIÓN"; width: 100px; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-alignment: right; }
+                                Text { text: "CONSULTADO"; width: 100px; color: Theme.muted; font-size: 12px; font-weight: 700; }
+                                Text { text: "CONDICIONES Y FUENTE"; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-stretch: 1; }
+                            }
+                            for o in bank-rows : Rectangle {
+                                height: 52px;
+                                background: #00000000;
+                                HorizontalLayout {
+                                    padding-left: 4px;
+                                    padding-right: 4px;
+                                    spacing: 12px;
+                                    Text { text: o.institution; width: 150px; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                                    Text { text: o.product; width: 170px; color: Theme.text; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: o.fee; width: 100px; color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; horizontal-alignment: right; }
+                                    Text { text: o.checked; width: 100px; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        Text { text: o.notes; color: Theme.text; font-size: 13px; overflow: elide; }
+                                        Text { text: o.source; color: Theme.blue; font-size: 12px; overflow: elide; }
+                                    }
+                                }
+                            }
                             Text { text: "La aplicación no ordena ni recomienda entidades."; color: Theme.muted; font-size: 12px; }
                         }
                     }
@@ -804,9 +960,37 @@ export component AppWindow inherits Window {
                     Card {
                         VerticalLayout {
                             padding: 18px;
-                            spacing: 10px;
+                            spacing: 8px;
+                            alignment: start;
                             SectionTitle { text: "Posiciones anotadas"; note: "valores manuales, sin cotizaciones"; }
-                            Text { text: holding-list-text; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                            if holding-rows.length == 0 : EmptyState { title: "Sin posiciones"; body: "Anota un fondo, acción o depósito con lo invertido y su valor actual."; }
+                            if holding-rows.length > 0 : HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 12px;
+                                Text { text: "ACTIVO"; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-stretch: 1; }
+                                Text { text: "CUENTA"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 700; }
+                                Text { text: "SÍMBOLO"; width: 80px; color: Theme.muted; font-size: 12px; font-weight: 700; }
+                                Text { text: "INVERTIDO"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-alignment: right; }
+                                Text { text: "VALOR"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-alignment: right; }
+                                Text { text: "RESULTADO"; width: 130px; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-alignment: right; }
+                            }
+                            for h in holding-rows : Rectangle {
+                                height: 40px;
+                                HorizontalLayout {
+                                    padding-left: 4px;
+                                    padding-right: 4px;
+                                    spacing: 12px;
+                                    Text { text: h.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    Text { text: h.account; width: 110px; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: h.symbol; width: 80px; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                    Text { text: h.invested; width: 120px; color: Theme.text; font-size: 14px; vertical-alignment: center; horizontal-alignment: right; }
+                                    Text { text: h.value; width: 120px; color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; horizontal-alignment: right; }
+                                    Text { text: h.result; width: 130px; color: h.positive ? Theme.income : Theme.expense; font-size: 14px; font-weight: 650; vertical-alignment: center; horizontal-alignment: right; }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.border; visible: holding-rows.length > 0; }
+                            Text { text: holding-total-text; color: Theme.text; font-size: 14px; font-weight: 600; visible: holding-rows.length > 0; }
                             Text { text: "Seguimiento educativo: no hay recomendaciones de compra, venta ni mantenimiento."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                         }
                     }
@@ -859,13 +1043,32 @@ export component AppWindow inherits Window {
         }
     }
 
+    if split-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Dividir movimiento";
+        dialog-width: 640px; dialog-height: 420px;
+        close => { root.split-open = false; }
+        Text { text: split-original-text; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+        Text { text: "Reparte el importe entre categorías. La suma debe ser exactamente el total; el original se sustituye por las partes."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout { spacing: 10px; LocalInput { value <=> root.split-category-1; placeholder: "Categoría 1"; horizontal-stretch: 2; } LocalInput { value <=> root.split-amount-1; placeholder: "Importe 1"; horizontal-stretch: 1; } }
+        HorizontalLayout { spacing: 10px; LocalInput { value <=> root.split-category-2; placeholder: "Categoría 2"; horizontal-stretch: 2; } LocalInput { value <=> root.split-amount-2; placeholder: "Importe 2"; horizontal-stretch: 1; } }
+        HorizontalLayout { spacing: 10px; LocalInput { value <=> root.split-category-3; placeholder: "Categoría 3 (opcional)"; horizontal-stretch: 2; } LocalInput { value <=> root.split-amount-3; placeholder: "Importe 3"; horizontal-stretch: 1; } }
+        Text { text: split-status; color: Theme.expense; font-size: 13px; visible: !split-status.is-empty; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            ActionButton { label: "Dividir"; primary: true; clicked => { root.split-movement(root.selected-movement-number, split-category-1, split-amount-1, split-category-2, split-amount-2, split-category-3, split-amount-3); } }
+            ActionButton { label: "Cancelar"; clicked => { root.split-open = false; } }
+        }
+    }
+
     if csv-import-open : Modal {
         x: 0; y: 0; width: root.width; height: root.height;
-        title: "Importar CSV local";
+        title: "Importar movimientos";
         dialog-width: 680px; dialog-height: 520px;
         close => { root.csv-import-open = false; }
-        Text { text: "Formato: fecha, descripción, importe, tipo, categoría, cuenta. La vista previa no guarda datos."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-        LocalInput { value <=> root.csv-path-input; placeholder: "Ruta local del archivo CSV"; }
+        Text { text: "Acepta CSV (fecha, descripción, importe, tipo, categoría, cuenta), QIF y OFX/QFX de tu banco. La vista previa no guarda datos."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        LocalInput { value <=> root.csv-path-input; placeholder: "Ruta local del archivo (.csv, .qif, .ofx)"; }
         HorizontalLayout {
             spacing: 10px;
             alignment: start;
