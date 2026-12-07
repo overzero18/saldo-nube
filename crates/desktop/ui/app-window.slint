@@ -10,6 +10,7 @@ export struct MovementRow {
     account: string,
     amount: string,
     reconciled: bool,
+    color: color,
 }
 
 export struct CategoryBar {
@@ -17,6 +18,16 @@ export struct CategoryBar {
     amount: string,
     share: string,
     ratio: float,
+    color: color,
+}
+
+export struct ChangeRow {
+    category: string,
+    current: string,
+    previous: string,
+    change: string,
+    worse: bool,
+    color: color,
 }
 
 export struct SubscriptionRow {
@@ -256,10 +267,10 @@ component MovementLine inherits Rectangle {
                 height: 24px;
                 width: min(parent.width, cat.preferred-width + 20px);
                 border-radius: 12px;
-                background: (root.data.income ? Theme.income : Theme.blue).with-alpha(0.15);
+                background: root.data.color.with-alpha(0.22);
                 cat := Text {
                     text: root.data.category;
-                    color: root.data.income ? Theme.income : Theme.blue;
+                    color: Theme.text;
                     font-size: 12px;
                     font-weight: 600;
                     horizontal-alignment: center;
@@ -441,6 +452,11 @@ export component AppWindow inherits Window {
 
     in-out property <[MovementRow]> movement-rows;
     in-out property <[CategoryBar]> category-bars;
+    in-out property <[ChangeRow]> change-rows;
+    in-out property <string> change-note: "";
+    in-out property <string> envelope-text: "";
+    in-out property <string> envelope-hint: "";
+    in-out property <bool> envelope-over: false;
     in-out property <[SubscriptionRow]> subscription-rows;
     in-out property <[BudgetRow]> budget-rows;
     in-out property <[GoalRow]> goal-rows;
@@ -642,7 +658,7 @@ export component AppWindow inherits Window {
                                         Text { text: bar.share; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                         Text { text: bar.amount; color: Theme.text; font-size: 14px; font-weight: 650; min-width: 90px; horizontal-alignment: right; }
                                     }
-                                    Bar { ratio: bar.ratio; fill: Theme.blue; }
+                                    Bar { ratio: bar.ratio; fill: bar.color; }
                                 }
                             }
                         }
@@ -665,6 +681,24 @@ export component AppWindow inherits Window {
                                     Text { text: sub.amount; color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; }
                                 }
                                 Text { text: subscription-total-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; visible: !subscription-total-text.is-empty; }
+                            }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 8px;
+                            alignment: start;
+                            SectionTitle { text: "Cambios frente al mes anterior"; note: root.change-note; }
+                            if change-rows.length == 0 : EmptyState { title: "Sin gastos que comparar"; body: "Cuando haya gastos en este mes o en el anterior verás qué categorías han subido o bajado."; }
+                            for c[i] in change-rows : HorizontalLayout {
+                                visible: i < 8;
+                                height: i < 8 ? 28px : 0px;
+                                spacing: 10px;
+                                Rectangle { width: 10px; height: 10px; y: 9px; border-radius: 5px; background: c.color; }
+                                Text { text: c.category; color: Theme.text; font-size: 14px; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                Text { text: c.previous + " → " + c.current; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                Text { text: c.change; color: c.worse ? Theme.expense : Theme.income; font-size: 14px; font-weight: 650; min-width: 100px; horizontal-alignment: right; vertical-alignment: center; }
                             }
                         }
                     }
@@ -868,6 +902,16 @@ export component AppWindow inherits Window {
                     spacing: 16px;
                     padding-right: 12px;
                     alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 6px;
+                            alignment: start;
+                            SectionTitle { text: "Reparto del mes"; note: "ingresos frente a lo asignado en sobres"; }
+                            Text { text: root.envelope-text; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+                            Text { text: root.envelope-hint; color: root.envelope-over ? Theme.warn : Theme.muted; font-size: 13px; wrap: word-wrap; }
+                        }
+                    }
                     Card {
                         VerticalLayout {
                             padding: 18px;

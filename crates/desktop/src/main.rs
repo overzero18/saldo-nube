@@ -1,6 +1,7 @@
 //! Punto de entrada de escritorio. No abre red ni persiste datos sin desbloqueo explícito.
 use finanzas_application::insights::{
-    SplitError, apply_recategorization, month_expenses_by_category, month_summary, monthly_series,
+    CATEGORY_PALETTE_LEN, SplitError, apply_recategorization, category_color_index,
+    compare_expenses, envelope_summary, month_expenses_by_category, month_summary, monthly_series,
     percent_change, plan_recategorization, shift_month, split_movement,
 };
 use finanzas_application::recurring::{DuePlan, apply_due, forecast_scheduled, plan_due};
@@ -1658,6 +1659,7 @@ fn movement_rows(
             account: movement.account_id.clone().into(),
             amount: signed_money(movement).into(),
             reconciled: reconciled.contains(&movement.id),
+            color: category_color(&movement.category),
         })
         .collect()
 }
@@ -1705,7 +1707,7 @@ fn delta_hint(current: Money, previous: Money, previous_month: u8) -> String {
 }
 
 /// Rellena todo lo que depende del mes visible: indicadores, categorías y evolución.
-fn refresh_month_view(window: &AppWindow, _ledger: &SqlCipherLedger, movements: &[Movement]) {
+fn refresh_month_view(window: &AppWindow, ledger: &SqlCipherLedger, movements: &[Movement]) {
     let year = window.get_view_year().clamp(1, 9999) as u16;
     let month = window.get_view_month().clamp(1, 12) as u8;
     let (today_year, today_month) = {
@@ -1731,6 +1733,65 @@ fn refresh_month_view(window: &AppWindow, _ledger: &SqlCipherLedger, movements: 
         .into_iter()
         .collect::<BTreeMap<_, _>>();
     window.set_category_bars(ModelRc::new(VecModel::from(category_bars(&by_category))));
+
+    let changes = compare_expenses(movements, (year, month), (previous_year, previous_month));
+    window.set_change_note(
+        format!(
+            "{} frente a {}",
+            month_short(month),
+            month_short(previous_month)
+        )
+        .into(),
+    );
+    window.set_change_rows(ModelRc::new(VecModel::from(
+        changes
+            .iter()
+            .map(|item| ChangeRow {
+                category: item.category.clone().into(),
+                current: money(item.current).into(),
+                previous: money(item.previous).into(),
+                change: format!(
+                    "{}{}",
+                    if item.change_cents >= 0 { "+" } else { "−" },
+                    money(Money::from_cents(item.change_cents.saturating_abs()))
+                )
+                .into(),
+                worse: item.change_cents > 0,
+                color: category_color(&item.category),
+            })
+            .collect::<Vec<_>>(),
+    )));
+    let budgets = ledger.list_category_budgets().unwrap_or_default();
+    let envelope = envelope_summary(movements, &budgets, year, month);
+    window.set_envelope_text(
+        format!(
+            "{} {} · Ingresos {} · Asignado {}",
+            MONTHS_ES[usize::from(month) - 1],
+            year,
+            money(envelope.income),
+            money(envelope.assigned)
+        )
+        .into(),
+    );
+    window.set_envelope_over(envelope.unassigned_cents < 0);
+    window.set_envelope_hint(
+        if envelope.assigned.cents() == 0 {
+            "Aún no has asignado presupuestos a este mes.".to_string()
+        } else if envelope.unassigned_cents < 0 {
+            format!(
+                "Asignas {} más de lo que has ingresado este mes.",
+                money(Money::from_cents(
+                    envelope.unassigned_cents.saturating_abs()
+                ))
+            )
+        } else {
+            format!(
+                "Te quedan {} por asignar a algún sobre.",
+                money(Money::from_cents(envelope.unassigned_cents))
+            )
+        }
+        .into(),
+    );
 
     let series = monthly_series(movements, year, month, 6);
     let max = series
@@ -1821,8 +1882,27 @@ fn category_bars(expenses: &BTreeMap<String, Money>) -> Vec<CategoryBar> {
                 "".into()
             },
             ratio: (amount.cents().max(0) as f64 / max as f64) as f32,
+            color: category_color(name),
         })
         .collect()
+}
+
+/// Color estable de una categoría; paleta de tonos medios legibles en claro y oscuro.
+fn category_color(name: &str) -> slint::Color {
+    const PALETTE: [(u8, u8, u8); CATEGORY_PALETTE_LEN] = [
+        (0x3b, 0x82, 0xf6),
+        (0x14, 0xb8, 0xa6),
+        (0xf9, 0x73, 0x16),
+        (0xa8, 0x55, 0xf7),
+        (0xec, 0x48, 0x99),
+        (0x84, 0xcc, 0x16),
+        (0x0e, 0xa5, 0xe9),
+        (0xea, 0xb3, 0x08),
+        (0x63, 0x66, 0xf1),
+        (0x64, 0x74, 0x8b),
+    ];
+    let (r, g, b) = PALETTE[category_color_index(name)];
+    slint::Color::from_rgb_u8(r, g, b)
 }
 
 fn subscription_rows(subscriptions: &[Subscription]) -> Vec<SubscriptionRow> {

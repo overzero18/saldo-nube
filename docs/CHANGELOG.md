@@ -4,6 +4,17 @@ Este archivo se actualiza en cada cambio funcional, técnico o de seguridad.
 
 ## Sin publicar
 
+### Añadido — 2026-12-07 (comparación, colores y sobres)
+
+- **Cambios frente al mes anterior** en Resumen: gasto por categoría del mes visible frente al anterior, ordenado por la mayor variación; subir el gasto se marca en rojo y bajarlo en verde. Incluye categorías nuevas o que han desaparecido. Se limita a 8 filas.
+- **Categorías con color**: cada categoría tiene un color estable derivado de su nombre (paleta de 10 tonos medios, sin distinguir mayúsculas ni espacios). Se aplica a las barras del resumen, a las etiquetas de Movimientos y a la comparación. No se guarda nada: ni esquema ni migraciones.
+- **Reparto del mes (estilo sobres)** en Presupuestos: ingresos del mes frente a la suma de límites asignados en presupuestos de ese mes, con aviso si se asigna más de lo ingresado. Es una versión ligera: no mueve dinero entre sobres ni arrastra saldos de un mes a otro.
+
+### Técnico — 2026-12-07 (comparación, colores y sobres)
+
+- `compare_expenses`, `category_color_index` y `envelope_summary` en `application::insights`, con 3 pruebas nuevas (64 en el workspace). Sin dependencias nuevas ni cambios de dominio o persistencia. `clippy`, `cargo fmt` y `cargo audit` sin avisos de vulnerabilidad.
+- Las ventanas nuevas se revisaron con capturas de la interfaz real en claro y oscuro (renderizador por software de Slint, arnés fuera del repositorio).
+
 ### Añadido — 2026-12-07 (movimientos recurrentes)
 
 - Botón «Recurrentes» en Suscripciones: guarda ingresos o gastos que se repiten (nómina, alquiler, seguro…) con frecuencia mensual o anual. No se registran solos ni hay procesos en segundo plano: al abrir la ventana se muestran los vencidos hasta hoy y solo se crean los movimientos al pulsar «Registrar vencidos». Se pueden eliminar por número; los movimientos ya registrados se conservan.

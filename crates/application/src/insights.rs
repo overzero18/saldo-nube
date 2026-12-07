@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 
 use finanzas_domain::{
-    BillingFrequency, CategoryRule, LocalDate, Money, Movement, MovementKind, Subscription,
+    BillingFrequency, CategoryBudget, CategoryRule, LocalDate, Money, Movement, MovementKind,
+    Subscription,
 };
 
 use crate::statements::DEFAULT_CATEGORY;
@@ -239,6 +240,97 @@ pub fn split_movement<R: LedgerRepository>(
         .delete_movement(movement_id)
         .map_err(SplitError::Storage)?;
     Ok(count)
+}
+
+/// Número de colores distintos que `category_color_index` puede devolver.
+pub const CATEGORY_PALETTE_LEN: usize = 10;
+
+/// Índice de color estable para una categoría (FNV-1a sobre el nombre en
+/// minúsculas y sin espacios sobrantes). Misma categoría, mismo color siempre,
+/// sin guardar nada en la base de datos.
+pub fn category_color_index(category: &str) -> usize {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in category.trim().to_lowercase().bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash as usize % CATEGORY_PALETTE_LEN
+}
+
+/// Cambio del gasto de una categoría entre dos meses.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CategoryChange {
+    pub category: String,
+    pub current: Money,
+    pub previous: Money,
+    /// `current - previous` en céntimos: positivo si se gastó más.
+    pub change_cents: i64,
+}
+
+/// Compara el gasto por categoría del mes `current` con el mes `previous`,
+/// ordenado por la mayor variación absoluta (empates por nombre).
+pub fn compare_expenses(
+    movements: &[Movement],
+    current: (u16, u8),
+    previous: (u16, u8),
+) -> Vec<CategoryChange> {
+    let now: BTreeMap<_, _> = month_expenses_by_category(movements, current.0, current.1)
+        .into_iter()
+        .collect();
+    let before: BTreeMap<_, _> = month_expenses_by_category(movements, previous.0, previous.1)
+        .into_iter()
+        .collect();
+    let mut names: Vec<&String> = now.keys().chain(before.keys()).collect();
+    names.sort();
+    names.dedup();
+    let mut list = names
+        .into_iter()
+        .map(|name| {
+            let current = now.get(name).copied().unwrap_or(Money::ZERO);
+            let previous = before.get(name).copied().unwrap_or(Money::ZERO);
+            CategoryChange {
+                category: name.clone(),
+                current,
+                previous,
+                change_cents: current.cents().saturating_sub(previous.cents()),
+            }
+        })
+        .collect::<Vec<_>>();
+    list.sort_by(|a, b| {
+        b.change_cents
+            .unsigned_abs()
+            .cmp(&a.change_cents.unsigned_abs())
+            .then_with(|| a.category.cmp(&b.category))
+    });
+    list
+}
+
+/// Reparto de un mes al estilo «sobres»: lo ingresado frente a lo que ya se
+/// ha asignado en presupuestos por categoría.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EnvelopeSummary {
+    pub income: Money,
+    pub assigned: Money,
+    /// `income - assigned`: negativo si se asigna más de lo que se ingresa.
+    pub unassigned_cents: i64,
+}
+
+pub fn envelope_summary(
+    movements: &[Movement],
+    budgets: &[CategoryBudget],
+    year: u16,
+    month: u8,
+) -> EnvelopeSummary {
+    let income = month_summary(movements, year, month).income;
+    let assigned = budgets
+        .iter()
+        .filter(|budget| budget.year == year && budget.month == month)
+        .fold(0i64, |sum, budget| sum.saturating_add(budget.limit.cents()));
+    EnvelopeSummary {
+        income,
+        assigned: Money::from_cents(assigned),
+        unassigned_cents: income.cents().saturating_sub(assigned),
+    }
 }
 
 /// Movimientos «sin categoría» a los que una regla activa asigna categoría.
@@ -799,5 +891,113 @@ mod tests {
             Err("movimiento inexistente")
         );
         assert_eq!(repo.list_movements().unwrap()[0].category, "bar");
+    }
+
+    #[test]
+    fn category_colors_are_stable_and_ignore_case_and_spaces() {
+        assert_eq!(
+            category_color_index("Comida"),
+            category_color_index("  comida ")
+        );
+        assert!(category_color_index("transporte") < CATEGORY_PALETTE_LEN);
+        let distinct: std::collections::BTreeSet<_> = [
+            "comida", "ocio", "hogar", "salud", "ropa", "viajes", "coche",
+        ]
+        .iter()
+        .map(|name| category_color_index(name))
+        .collect();
+        assert!(distinct.len() >= 4, "los colores deberían repartirse");
+    }
+
+    #[test]
+    fn compare_expenses_orders_by_largest_change_and_includes_new_and_gone_categories() {
+        let movements = vec![
+            movement(
+                "a",
+                MovementKind::Expense,
+                10_000,
+                date(2026, 11, 3),
+                "comida",
+            ),
+            movement(
+                "b",
+                MovementKind::Expense,
+                15_000,
+                date(2026, 12, 3),
+                "comida",
+            ),
+            movement(
+                "c",
+                MovementKind::Expense,
+                4_000,
+                date(2026, 11, 9),
+                "gimnasio",
+            ),
+            movement(
+                "d",
+                MovementKind::Expense,
+                20_000,
+                date(2026, 12, 9),
+                "ocio",
+            ),
+            movement(
+                "e",
+                MovementKind::Income,
+                99_000,
+                date(2026, 12, 1),
+                "nómina",
+            ),
+        ];
+        let changes = compare_expenses(&movements, (2026, 12), (2026, 11));
+        let summary: Vec<_> = changes
+            .iter()
+            .map(|c| (c.category.as_str(), c.change_cents))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("ocio", 20_000), ("comida", 5_000), ("gimnasio", -4_000)]
+        );
+        assert!(compare_expenses(&[], (2026, 12), (2026, 11)).is_empty());
+    }
+
+    #[test]
+    fn envelope_summary_counts_only_budgets_of_that_month() {
+        let movements = vec![
+            movement(
+                "n",
+                MovementKind::Income,
+                200_000,
+                date(2026, 12, 1),
+                "nómina",
+            ),
+            movement(
+                "v",
+                MovementKind::Income,
+                50_000,
+                date(2026, 11, 1),
+                "nómina",
+            ),
+        ];
+        let budget = |id: &str, month: u8, cents: i64| {
+            CategoryBudget::new(
+                id.into(),
+                "comida".into(),
+                2026,
+                month,
+                Money::from_cents(cents),
+            )
+            .unwrap()
+        };
+        let budgets = vec![
+            budget("b1", 12, 120_000),
+            budget("b2", 12, 30_000),
+            budget("b3", 11, 999_999),
+        ];
+        let summary = envelope_summary(&movements, &budgets, 2026, 12);
+        assert_eq!(summary.income.cents(), 200_000);
+        assert_eq!(summary.assigned.cents(), 150_000);
+        assert_eq!(summary.unassigned_cents, 50_000);
+        let over = envelope_summary(&movements, &budgets, 2026, 11);
+        assert_eq!(over.unassigned_cents, 50_000 - 999_999);
     }
 }
