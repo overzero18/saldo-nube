@@ -11,9 +11,10 @@ use finanzas_domain::{
     MovementKind, PortfolioHolding, Reconciliation, SavingsGoal, Subscription,
 };
 use finanzas_infrastructure::{SqlCipherLedger, SqlCipherLedgerError};
+use slint::{ModelRc, VecModel};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::PathBuf,
     rc::Rc,
@@ -22,7 +23,20 @@ use std::{
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    build_window()?.run()
+}
+
+/// Crea la ventana con todos los callbacks conectados. Separada de `main` para
+/// poder dirigirla sin abrir un bucle de eventos propio (pruebas visuales).
+pub fn build_window() -> Result<AppWindow, slint::PlatformError> {
     let window = AppWindow::new()?;
+    let today = today_iso();
+    window.set_date_input(today.clone().into());
+    window.set_subscription_date_input(today.clone().into());
+    window.set_holding_date_input(today.clone().into());
+    window.set_bank_date_input(today.clone().into());
+    window.set_budget_year_input(today[0..4].into());
+    window.set_budget_month_input(today[5..7].trim_start_matches('0').into());
     // Deja que el compositor ajuste la ventana al área útil del monitor al arrancar.
     // No es pantalla completa: conserva la barra del sistema y los controles de ventana.
     window.window().set_maximized(true);
@@ -36,28 +50,9 @@ fn main() -> Result<(), slint::PlatformError> {
     window.on_navigate(move |section| {
         let Some(w) = weak.upgrade() else { return };
         w.set_active_section(section);
-        if section == 0 || section == 1 {
-            return;
-        }
-        if !w.get_is_unlocked() {
+        if section != 0 && !w.get_is_unlocked() {
             w.set_unlock_open(true);
             w.set_unlock_status("Desbloquea primero tu espacio local".into());
-            return;
-        }
-        match section {
-            2 => {
-                w.set_subscription_form_open(true);
-                w.set_subscription_status("".into());
-            }
-            3 => {
-                w.set_planning_open(true);
-                w.set_planning_status("".into());
-            }
-            4 | 5 => {
-                w.set_portfolio_open(true);
-                w.set_holding_status("".into());
-            }
-            _ => {}
         }
     });
     let ledger = Rc::new(RefCell::new(None::<SqlCipherLedger>));
@@ -111,25 +106,17 @@ fn main() -> Result<(), slint::PlatformError> {
             year,
             month,
         );
-        let list = items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                format!(
-                    "{}. {} · {} · {} · {}",
-                    index + 1,
-                    item.occurred_on.to_iso8601(),
-                    item.category,
-                    item.description,
-                    money(item.amount)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        w.set_movement_list_text(if list.is_empty() {
+        let all = active.list_movements().unwrap_or_default();
+        let reconciled = reconciled_ids(active);
+        w.set_movement_rows(ModelRc::new(VecModel::from(movement_rows(
+            &all,
+            &items,
+            &reconciled,
+        ))));
+        w.set_movement_list_text(if items.is_empty() {
             "No hay coincidencias.".into()
         } else {
-            list.into()
+            format!("{} movimientos", items.len()).into()
         });
         if let Ok(summary) = finanzas_domain::BudgetSummary::from_movements(&items) {
             w.set_period_report_text(
@@ -608,7 +595,7 @@ fn main() -> Result<(), slint::PlatformError> {
             Err(error) => w.set_form_status(error.into()),
         }
     });
-    window.run()
+    Ok(window)
 }
 
 fn build_movement(
@@ -766,7 +753,9 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
     if let Ok(Ok(summary)) = calculate_current_summary(ledger) {
         window.set_income_value(money(summary.income).into());
         window.set_expense_value(money(summary.expenses).into());
-        window.set_balance_value(money(summary.balance().unwrap_or(Money::ZERO)).into());
+        let balance = summary.balance().unwrap_or(Money::ZERO);
+        window.set_balance_value(money(balance).into());
+        window.set_savings_rate_value(savings_rate(summary.income, balance).into());
     }
     if let Ok(movements) = ledger.list_movements() {
         let recent = movements.first().map_or_else(
@@ -779,31 +768,21 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
                 )
             },
         );
-        window.set_recent_text(recent.into());
-        let list = movements
-            .iter()
-            .enumerate()
-            .map(|(index, movement)| {
-                let kind = match movement.kind {
-                    MovementKind::Income => "Ingreso",
-                    MovementKind::Expense => "Gasto",
-                };
-                format!(
-                    "{}. {} · {} · {} · {} · {}",
-                    index + 1,
-                    movement.occurred_on.to_iso8601(),
-                    kind,
-                    movement.category,
-                    movement.description,
-                    money(movement.amount)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        window.set_movement_list_text(if list.is_empty() {
+        window.set_recent_text(if movements.is_empty() {
+            recent.into()
+        } else {
+            format!("{} en total", movements.len()).into()
+        });
+        let reconciled = reconciled_ids(ledger);
+        window.set_movement_rows(ModelRc::new(VecModel::from(movement_rows(
+            &movements,
+            &movements,
+            &reconciled,
+        ))));
+        window.set_movement_list_text(if movements.is_empty() {
             "Todavía no hay movimientos guardados.".into()
         } else {
-            list.into()
+            format!("{} movimientos", movements.len()).into()
         });
         let mut expenses_by_category = BTreeMap::<String, Money>::new();
         for movement in &movements {
@@ -814,6 +793,9 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
                 *total = total.checked_add(movement.amount).unwrap_or(*total);
             }
         }
+        window.set_category_bars(ModelRc::new(VecModel::from(category_bars(
+            &expenses_by_category,
+        ))));
         let analysis = expenses_by_category
             .iter()
             .map(|(category, total)| format!("{category}: {}", money(*total)))
@@ -872,6 +854,10 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        window.set_subscription_rows(ModelRc::new(VecModel::from(subscription_rows(
+            &subscriptions,
+        ))));
+        window.set_subscription_total_text(monthly_cost_text(&subscriptions).into());
         window.set_subscription_list_text(if list.is_empty() {
             "No hay suscripciones guardadas.".into()
         } else {
@@ -894,6 +880,16 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let rows = budgets
+            .iter()
+            .filter_map(|budget| {
+                budget
+                    .progress(&movements)
+                    .ok()
+                    .map(|progress| budget_row(&budget.category, progress.spent, progress.limit))
+            })
+            .collect::<Vec<_>>();
+        window.set_budget_rows(ModelRc::new(VecModel::from(rows)));
         window.set_budget_list_text(if list.is_empty() {
             "No hay presupuestos definidos.".into()
         } else {
@@ -913,6 +909,20 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let rows = goals
+            .iter()
+            .map(|goal| {
+                let (ratio, percent) = ratio_and_percent(goal.saved, goal.target);
+                GoalRow {
+                    name: goal.name.clone().into(),
+                    saved: money(goal.saved).into(),
+                    target: money(goal.target).into(),
+                    percent: percent.into(),
+                    ratio,
+                }
+            })
+            .collect::<Vec<_>>();
+        window.set_goal_rows(ModelRc::new(VecModel::from(rows)));
         window.set_goal_list_text(if list.is_empty() {
             "No hay objetivos de ahorro definidos.".into()
         } else {
@@ -1091,7 +1101,184 @@ fn parse_date(input: &str) -> Result<LocalDate, String> {
 }
 
 fn money(value: Money) -> String {
-    format!("{} €", money_input(value))
+    let cents = value.cents();
+    let sign = if cents < 0 { "-" } else { "" };
+    let abs = cents.unsigned_abs();
+    format!("{sign}{},{:02} €", group_thousands(abs / 100), abs % 100)
+}
+
+/// Agrupa los millares con punto (1.234.567), como se escribe en español.
+fn group_thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Importe con signo para las tablas: «+» en ingresos y «-» en gastos.
+fn signed_money(movement: &Movement) -> String {
+    match movement.kind {
+        MovementKind::Income => format!("+{}", money(movement.amount)),
+        MovementKind::Expense if movement.amount.cents() > 0 => {
+            format!("-{}", money(movement.amount))
+        }
+        MovementKind::Expense => money(movement.amount),
+    }
+}
+
+fn reconciled_ids(ledger: &SqlCipherLedger) -> HashSet<String> {
+    ledger
+        .list_reconciliations()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|reconciliation| reconciliation.movement_id)
+        .collect()
+}
+
+/// Filas de la tabla. El número es siempre la posición en la lista completa
+/// (la que usan editar, eliminar y conciliar), también cuando se filtra.
+fn movement_rows(
+    all: &[Movement],
+    shown: &[Movement],
+    reconciled: &HashSet<String>,
+) -> Vec<MovementRow> {
+    let positions = all
+        .iter()
+        .enumerate()
+        .map(|(index, movement)| (movement.id.as_str(), index + 1))
+        .collect::<HashMap<_, _>>();
+    shown
+        .iter()
+        .map(|movement| MovementRow {
+            number: positions.get(movement.id.as_str()).copied().unwrap_or(0) as i32,
+            date: movement.occurred_on.to_iso8601().into(),
+            income: movement.kind == MovementKind::Income,
+            category: movement.category.clone().into(),
+            description: movement.description.clone().into(),
+            account: movement.account_id.clone().into(),
+            amount: signed_money(movement).into(),
+            reconciled: reconciled.contains(&movement.id),
+        })
+        .collect()
+}
+
+fn percent_text(ratio: f64) -> String {
+    format!("{} %", (ratio * 100.0).round() as i64)
+}
+
+fn ratio_and_percent(part: Money, whole: Money) -> (f32, String) {
+    if whole.cents() <= 0 {
+        return (0.0, "—".to_owned());
+    }
+    let ratio = part.cents() as f64 / whole.cents() as f64;
+    (ratio as f32, percent_text(ratio))
+}
+
+fn budget_row(category: &str, spent: Money, limit: Money) -> BudgetRow {
+    let (ratio, percent) = ratio_and_percent(spent, limit);
+    BudgetRow {
+        category: category.into(),
+        spent: money(spent).into(),
+        limit: money(limit).into(),
+        percent: percent.into(),
+        ratio,
+    }
+}
+
+/// Barras de gasto por categoría, de mayor a menor.
+fn category_bars(expenses: &BTreeMap<String, Money>) -> Vec<CategoryBar> {
+    let mut sorted = expenses.iter().collect::<Vec<_>>();
+    sorted.sort_by(|a, b| b.1.cents().cmp(&a.1.cents()).then_with(|| a.0.cmp(b.0)));
+    let total: i64 = sorted.iter().map(|(_, amount)| amount.cents().max(0)).sum();
+    let max = sorted
+        .first()
+        .map_or(0, |(_, amount)| amount.cents())
+        .max(1);
+    sorted
+        .into_iter()
+        .map(|(name, amount)| CategoryBar {
+            name: name.clone().into(),
+            amount: money(*amount).into(),
+            share: if total > 0 {
+                percent_text(amount.cents().max(0) as f64 / total as f64).into()
+            } else {
+                "".into()
+            },
+            ratio: (amount.cents().max(0) as f64 / max as f64) as f32,
+        })
+        .collect()
+}
+
+fn subscription_rows(subscriptions: &[Subscription]) -> Vec<SubscriptionRow> {
+    let mut sorted = subscriptions.iter().collect::<Vec<_>>();
+    sorted.sort_by_key(|subscription| subscription.next_charge.to_iso8601());
+    sorted
+        .into_iter()
+        .map(|subscription| SubscriptionRow {
+            date: subscription.next_charge.to_iso8601().into(),
+            frequency: match subscription.frequency {
+                BillingFrequency::Monthly => "Mensual",
+                BillingFrequency::Yearly => "Anual",
+            }
+            .into(),
+            name: subscription.name.clone().into(),
+            amount: money(subscription.amount).into(),
+        })
+        .collect()
+}
+
+/// Coste mensual equivalente: las anuales se reparten entre doce meses.
+fn monthly_cost_text(subscriptions: &[Subscription]) -> String {
+    if subscriptions.is_empty() {
+        return String::new();
+    }
+    let cents: i64 = subscriptions
+        .iter()
+        .map(|subscription| match subscription.frequency {
+            BillingFrequency::Monthly => subscription.amount.cents(),
+            BillingFrequency::Yearly => (subscription.amount.cents() + 6) / 12,
+        })
+        .sum();
+    format!(
+        "Coste mensual estimado: {} (las anuales repartidas en 12 meses)",
+        money(Money::from_cents(cents))
+    )
+}
+
+/// Parte del ingreso que no se gasta, p. ej. «51,5 %». Sin ingresos no hay tasa.
+fn savings_rate(income: Money, balance: Money) -> String {
+    if income.cents() <= 0 {
+        return "—".to_owned();
+    }
+    let rate = balance.cents() as f64 / income.cents() as f64 * 100.0;
+    format!("{rate:.1} %").replace('.', ",")
+}
+
+/// Fecha de hoy (UTC) en formato AAAA-MM-DD, sin depender de ningún reloj externo.
+fn today_iso() -> String {
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| (elapsed.as_secs() / 86_400) as i64);
+    civil_from_days(days)
+}
+
+fn civil_from_days(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn money_input(value: Money) -> String {
@@ -1103,7 +1290,10 @@ fn money_input(value: Money) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Money, money, money_input, parse_amount, parse_movement_position};
+    use super::{
+        Money, civil_from_days, group_thousands, money, money_input, parse_amount,
+        parse_movement_position, savings_rate,
+    };
 
     #[test]
     fn movement_position_is_one_based_and_rejects_invalid_input() {
@@ -1120,6 +1310,38 @@ mod tests {
         assert_eq!(money(Money::from_cents(5)), "0,05 €");
         assert_eq!(money(Money::from_cents(-50)), "-0,50 €");
         assert_eq!(money(Money::from_cents(-1205)), "-12,05 €");
+    }
+
+    #[test]
+    fn money_groups_thousands_for_display_only() {
+        assert_eq!(group_thousands(0), "0");
+        assert_eq!(group_thousands(999), "999");
+        assert_eq!(group_thousands(1_000), "1.000");
+        assert_eq!(group_thousands(1_234_567), "1.234.567");
+        assert_eq!(money(Money::from_cents(245_000)), "2.450,00 €");
+        assert_eq!(money(Money::from_cents(-123_456_789)), "-1.234.567,89 €");
+        assert_eq!(money_input(Money::from_cents(245_000)), "2450,00");
+    }
+
+    #[test]
+    fn savings_rate_handles_no_income_and_rounds() {
+        assert_eq!(savings_rate(Money::ZERO, Money::from_cents(100)), "—");
+        assert_eq!(
+            savings_rate(Money::from_cents(245_000), Money::from_cents(126_255)),
+            "51,5 %"
+        );
+        assert_eq!(
+            savings_rate(Money::from_cents(1_000), Money::from_cents(-500)),
+            "-50,0 %"
+        );
+    }
+
+    #[test]
+    fn civil_date_conversion_matches_known_days() {
+        assert_eq!(civil_from_days(0), "1970-01-01");
+        assert_eq!(civil_from_days(19_723), "2024-01-01");
+        assert_eq!(civil_from_days(19_782), "2024-02-29");
+        assert_eq!(civil_from_days(20_794), "2026-12-07");
     }
 
     #[test]

@@ -1,92 +1,305 @@
-import { HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { ScrollView, ListView } from "std-widgets.slint";
+
+// ── Datos estructurados que rellena la capa de escritorio ───────────────────
+export struct MovementRow {
+    number: int,
+    date: string,
+    income: bool,
+    category: string,
+    description: string,
+    account: string,
+    amount: string,
+    reconciled: bool,
+}
+
+export struct CategoryBar {
+    name: string,
+    amount: string,
+    share: string,
+    ratio: float,
+}
+
+export struct SubscriptionRow {
+    date: string,
+    frequency: string,
+    name: string,
+    amount: string,
+}
+
+export struct BudgetRow {
+    category: string,
+    spent: string,
+    limit: string,
+    percent: string,
+    ratio: float,
+}
+
+export struct GoalRow {
+    name: string,
+    saved: string,
+    target: string,
+    percent: string,
+    ratio: float,
+}
+
+// ── Tema único: los componentes leen los colores de aquí ───────────────────
+export global Theme {
+    in-out property <bool> dark: true;
+    out property <color> page: dark ? #0f1419 : #f4f6f9;
+    out property <color> sidebar: dark ? #141a20 : #ffffff;
+    out property <color> surface: dark ? #1b232b : #ffffff;
+    out property <color> surface-alt: dark ? #222c35 : #f1f4f8;
+    out property <color> field: dark ? #10171d : #eef2f6;
+    out property <color> text: dark ? #f1f4f7 : #17212b;
+    out property <color> muted: dark ? #9fadb8 : #5b6874;
+    out property <color> border: dark ? #2a3641 : #dde3ea;
+    out property <color> income: dark ? #3ccf94 : #168a5b;
+    out property <color> expense: dark ? #f27780 : #c93c46;
+    out property <color> blue: dark ? #5ea8ff : #1f6fd1;
+    out property <color> warn: dark ? #e8b04a : #b97a0a;
+}
 
 component ActionButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
-    in property <color> surface-color;
-    in property <color> text-color;
-    in property <color> outline-color;
-    in property <color> accent;
+    in property <color> accent: Theme.blue;
+    in property <bool> enabled: true;
     callback clicked();
-    height: 40px;
-    min-width: 144px;
+    height: 38px;
+    min-width: 96px;
     border-radius: 9px;
-    background: primary ? accent : surface-color;
+    background: !enabled ? Theme.surface-alt : primary ? (touch.has-hover ? accent.brighter(0.12) : accent) : (touch.has-hover ? Theme.surface-alt : Theme.surface);
     border-width: primary ? 0px : 1px;
-    border-color: outline-color;
+    border-color: touch.has-hover ? accent : Theme.border;
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+    opacity: enabled ? 1.0 : 0.5;
     Text {
-        text: label;
-        color: primary ? #ffffff : text-color;
+        text: root.label;
+        color: root.primary ? #ffffff : Theme.text;
         font-size: 14px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    TouchArea { clicked => { root.clicked(); } }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
-component MetricCard inherits Rectangle {
-    in property <string> title;
-    in property <string> value;
-    in property <color> accent;
-    in property <color> surface;
-    in property <color> text-color;
-    min-width: 190px; min-height: 116px; border-radius: 14px; background: surface;
-    border-width: 1px; border-color: accent.with-alpha(0.35);
-    VerticalLayout {
-        padding: 16px; spacing: 8px;
-        Text { text: title; color: text-color.with-alpha(0.68); font-size: 14px; }
-        Text { text: value; color: text-color; font-size: 25px; font-weight: 650; }
-        Rectangle { height: 3px; background: accent; border-radius: 2px; }
-    }
+component Card inherits Rectangle {
+    background: Theme.surface;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.border;
 }
 
 component LocalInput inherits Rectangle {
     in-out property <string> value;
     in property <string> placeholder;
     in property <bool> password: false;
-    in property <color> field-color;
-    in property <color> text-color;
-    in property <color> outline;
-    height: 42px;
-    min-width: 160px;
+    height: 40px;
+    min-width: 120px;
     border-radius: 8px;
-    background: field-color;
+    background: Theme.field;
     border-width: 1px;
-    border-color: outline;
+    border-color: input.has-focus ? Theme.blue : Theme.border;
     Text {
-        x: 12px; y: 0px;
-        width: parent.width - 24px; height: parent.height;
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
         text: root.value.is-empty ? root.placeholder : "";
-        color: root.text-color.with-alpha(0.56);
+        color: Theme.muted;
         vertical-alignment: center;
         font-size: 14px;
+        overflow: elide;
     }
-    TextInput {
-        x: 12px; y: 6px;
-        width: parent.width - 24px; height: parent.height - 12px;
+    input := TextInput {
+        x: 12px;
+        y: 6px;
+        width: parent.width - 24px;
+        height: parent.height - 12px;
         text <=> root.value;
-        color: root.text-color;
+        color: Theme.text;
+        font-size: 14px;
         input-type: root.password ? InputType.password : InputType.text;
     }
 }
 
 component SidebarItem inherits Rectangle {
+    in property <string> icon;
     in property <string> label;
     in property <bool> active;
-    in property <color> text-color;
-    in property <color> accent;
     callback clicked();
-    height: 38px; border-radius: 8px;
-    background: active ? accent.with-alpha(0.14) : #00000000;
-    Text { x: 10px; width: parent.width - 20px; height: parent.height; text: label; color: active ? accent : text-color.with-alpha(0.72); font-size: 15px; font-weight: active ? 600 : 400; vertical-alignment: center; }
-    TouchArea { clicked => { root.clicked(); } }
+    height: 40px;
+    border-radius: 9px;
+    background: active ? Theme.blue.with-alpha(0.16) : touch.has-hover ? Theme.surface-alt : #00000000;
+    animate background { duration: 120ms; }
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 10px;
+        Text { text: root.icon; width: 20px; color: root.active ? Theme.blue : Theme.muted; font-size: 16px; vertical-alignment: center; horizontal-alignment: center; }
+        Text { text: root.label; color: root.active ? Theme.blue : Theme.text; font-size: 15px; font-weight: root.active ? 700 : 500; vertical-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Kpi inherits Card {
+    in property <string> title;
+    in property <string> value;
+    in property <string> hint;
+    in property <color> accent: Theme.blue;
+    min-width: 170px;
+    min-height: 104px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle { width: 4px; height: 14px; y: 3px; border-radius: 2px; background: root.accent; }
+            Text { text: root.title; color: Theme.muted; font-size: 13px; font-weight: 600; }
+        }
+        Text { text: root.value; color: Theme.text; font-size: 26px; font-weight: 700; overflow: elide; }
+        Text { text: root.hint; color: Theme.muted; font-size: 12px; overflow: elide; }
+    }
+}
+
+component Bar inherits Rectangle {
+    in property <float> ratio;
+    in property <color> fill: Theme.blue;
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.surface-alt;
+    Rectangle {
+        x: 0;
+        width: parent.width * max(0.0, min(1.0, root.ratio));
+        height: parent.height;
+        border-radius: 4px;
+        background: root.fill;
+        animate width { duration: 250ms; easing: ease-out; }
+    }
+}
+
+component SectionTitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> note;
+    spacing: 10px;
+    Text { text: root.text; color: Theme.text; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+    Text { text: root.note; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+}
+
+component EmptyState inherits VerticalLayout {
+    in property <string> title;
+    in property <string> body;
+    padding: 28px;
+    spacing: 6px;
+    alignment: center;
+    Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 600; horizontal-alignment: center; }
+    Text { text: root.body; color: Theme.muted; font-size: 13px; horizontal-alignment: center; wrap: word-wrap; }
+}
+
+component MovementLine inherits Rectangle {
+    in property <MovementRow> data;
+    in property <bool> selected;
+    in property <bool> compact: false;
+    callback clicked();
+    height: 40px;
+    background: selected ? Theme.blue.with-alpha(0.14) : touch.has-hover ? Theme.surface-alt : #00000000;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        if !root.compact : Text { text: "\{root.data.number}"; width: 34px; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        Text { text: root.data.date; width: 88px; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        Rectangle {
+            width: 120px;
+            Rectangle {
+                x: 0;
+                height: 24px;
+                width: min(parent.width, cat.preferred-width + 20px);
+                border-radius: 12px;
+                background: (root.data.income ? Theme.income : Theme.blue).with-alpha(0.15);
+                cat := Text {
+                    text: root.data.category;
+                    color: root.data.income ? Theme.income : Theme.blue;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        Text { text: root.data.description; color: Theme.text; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        if !root.compact : Text { text: root.data.account; width: 110px; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+        if !root.compact : Text { text: root.data.reconciled ? "✓" : "·"; width: 20px; color: root.data.reconciled ? Theme.income : Theme.muted; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        Text {
+            text: root.data.amount;
+            width: 124px;
+            color: root.data.income ? Theme.income : Theme.text;
+            font-size: 14px;
+            font-weight: 650;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Modal inherits Rectangle {
+    in property <string> title;
+    in property <length> dialog-width: 640px;
+    in property <length> dialog-height: 380px;
+    callback close();
+    background: #05080cb8;
+    TouchArea { }
+    Rectangle {
+        width: min(root.dialog-width, root.width - 48px);
+        height: min(root.dialog-height, root.height - 48px);
+        background: Theme.surface;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000080;
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+            HorizontalLayout {
+                Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: x-touch.has-hover ? Theme.surface-alt : #00000000;
+                    Text { text: "✕"; color: Theme.muted; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+                    x-touch := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
+                }
+            }
+            ScrollView {
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    padding-right: 6px;
+                    @children
+                }
+            }
+        }
+    }
 }
 
 export component AppWindow inherits Window {
     title: "Saldo Nube · local";
-    preferred-width: 1280px; preferred-height: 800px; min-width: 960px; min-height: 680px;
-    in-out property <bool> dark-mode: true;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 960px;
+    min-height: 680px;
+    background: Theme.page;
+    default-font-size: 14px;
+
+    in-out property <bool> dark-mode <=> Theme.dark;
     in-out property <int> active-section: 0;
     in-out property <bool> form-open: false;
     in-out property <bool> csv-import-open: false;
@@ -107,11 +320,13 @@ export component AppWindow inherits Window {
     in-out property <string> income-value: "0,00 €";
     in-out property <string> expense-value: "0,00 €";
     in-out property <string> balance-value: "0,00 €";
+    in-out property <string> savings-rate-value: "—";
+    in-out property <string> period-label: "Todos tus movimientos";
     in-out property <string> recent-text: "Aún no hay movimientos. Añade el primero cuando estés listo.";
     in-out property <string> movement-list-text: "Todavía no hay movimientos guardados.";
     in-out property <bool> delete-confirmation-open: false;
     in-out property <string> delete-status: "";
-    in-out property <string> selected-movement-number: "1";
+    in-out property <string> selected-movement-number: "";
     in-out property <string> pending-delete-number: "";
     in-out property <string> editing-movement-id: "";
     in-out property <bool> backup-open: false;
@@ -123,6 +338,7 @@ export component AppWindow inherits Window {
     in-out property <string> subscription-date-input: "2026-11-01";
     in-out property <string> subscription-status: "";
     in-out property <string> subscription-list-text: "No hay suscripciones guardadas.";
+    in-out property <string> subscription-total-text: "";
     in-out property <bool> planning-open: false;
     in-out property <string> budget-category-input: "";
     in-out property <string> budget-limit-input: "";
@@ -167,6 +383,13 @@ export component AppWindow inherits Window {
     in-out property <string> bank-source-input: "";
     in-out property <string> bank-date-input: "2026-10-17";
     in-out property <string> bank-list-text: "No hay comparativas anotadas.";
+
+    in-out property <[MovementRow]> movement-rows;
+    in-out property <[CategoryBar]> category-bars;
+    in-out property <[SubscriptionRow]> subscription-rows;
+    in-out property <[BudgetRow]> budget-rows;
+    in-out property <[GoalRow]> goal-rows;
+
     callback toggle-theme();
     callback navigate(int);
     callback unlock(string, string);
@@ -186,341 +409,605 @@ export component AppWindow inherits Window {
     callback set-movement-reconciled(string, bool);
     callback save-holding(string, string, string, string, string, string);
     callback save-bank-offer(string, string, string, string, string, string);
-    property <color> page: dark-mode ? #101418 : #f5f7fa;
-    property <color> sidebar: dark-mode ? #151b20 : #ffffff;
-    property <color> surface: dark-mode ? #1c252c : #ffffff;
-    property <color> field: dark-mode ? #111920 : #eef3f7;
-    property <color> text-color: dark-mode ? #f2f5f7 : #17212b;
-    property <color> muted: dark-mode ? #a9b6bf : #5d6a75;
-    property <color> border: dark-mode ? #2a3741 : #dce3e9;
-    property <color> income: #35c58a; property <color> expense: #ef6b73; property <color> available: #58a6ff;
-    background: page;
+
+    function require-unlocked(open: bool) -> bool {
+        if (!is-unlocked) {
+            unlock-open = true;
+            unlock-status = "Desbloquea primero tu espacio local";
+            return false;
+        }
+        return open;
+    }
+
     HorizontalLayout {
         spacing: 0;
+
+        // ── Barra lateral ──────────────────────────────────────────────────
         Rectangle {
-            width: 210px; background: sidebar; border-width: 1px; border-color: border;
+            width: 224px;
+            background: Theme.sidebar;
+            border-width: 1px;
+            border-color: Theme.border;
             VerticalLayout {
-                padding: 20px; spacing: 10px;
-                Image { source: @image-url("../../../assets/saldo-nube-mark.png"); width: 42px; height: 42px; }
-                Text { text: "SALDO"; color: available; font-size: 13px; font-weight: 700; }
-                Text { text: "Nube"; color: text-color; font-size: 22px; font-weight: 650; }
-                Rectangle { height: 20px; }
-                SidebarItem { label: "Resumen"; active: active-section == 0; text-color: text-color; accent: available; clicked => { root.navigate(0); } }
-                SidebarItem { label: "Movimientos"; active: active-section == 1; text-color: text-color; accent: available; clicked => { root.navigate(1); } }
-                SidebarItem { label: "Suscripciones"; active: active-section == 2; text-color: text-color; accent: available; clicked => { root.navigate(2); } }
-                SidebarItem { label: "Presupuestos"; active: active-section == 3; text-color: text-color; accent: available; clicked => { root.navigate(3); } }
-                SidebarItem { label: "Cuentas"; active: active-section == 4; text-color: text-color; accent: available; clicked => { root.navigate(4); } }
-                SidebarItem { label: "Cartera"; active: active-section == 5; text-color: text-color; accent: available; clicked => { root.navigate(5); } }
+                padding: 18px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    padding-bottom: 18px;
+                    Image { source: @image-url("../../../assets/saldo-nube-mark.png"); width: 40px; height: 40px; }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: "SALDO"; color: Theme.blue; font-size: 12px; font-weight: 800; }
+                        Text { text: "Nube"; color: Theme.text; font-size: 21px; font-weight: 700; }
+                    }
+                }
+                SidebarItem { icon: "◉"; label: "Resumen"; active: active-section == 0; clicked => { root.navigate(0); } }
+                SidebarItem { icon: "☰"; label: "Movimientos"; active: active-section == 1; clicked => { root.navigate(1); } }
+                SidebarItem { icon: "↻"; label: "Suscripciones"; active: active-section == 2; clicked => { root.navigate(2); } }
+                SidebarItem { icon: "◔"; label: "Presupuestos"; active: active-section == 3; clicked => { root.navigate(3); } }
+                SidebarItem { icon: "▣"; label: "Cuentas"; active: active-section == 4; clicked => { root.navigate(4); } }
+                SidebarItem { icon: "△"; label: "Cartera"; active: active-section == 5; clicked => { root.navigate(5); } }
                 Rectangle { vertical-stretch: 1; }
-                Text { text: is-unlocked ? "Cifrado · local · sin red" : "Bloqueado · local · sin red"; color: muted; font-size: 12px; wrap: word-wrap; }
+                ActionButton { label: "Copia cifrada"; clicked => { if (root.require-unlocked(true)) { root.backup-open = true; root.backup-status = ""; } } }
+                ActionButton { label: Theme.dark ? "☀  Modo claro" : "◐  Modo oscuro"; clicked => { root.toggle-theme(); } }
+                HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 8px;
+                    Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 4px; background: is-unlocked ? Theme.income : Theme.warn; }
+                    Text { text: is-unlocked ? "Cifrado · local · sin red" : "Bloqueado · local · sin red"; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                }
             }
         }
+
+        // ── Contenido ──────────────────────────────────────────────────────
         VerticalLayout {
-            padding: 28px; spacing: 20px;
+            padding: 28px;
+            spacing: 18px;
+
+            // Cabecera común
             HorizontalLayout {
-                spacing: 12px;
-                Text { text: "Resumen"; color: text-color; font-size: 30px; font-weight: 650; horizontal-stretch: 1; }
-                ActionButton {
-                    label: dark-mode ? "☀  Modo claro" : "◐  Modo oscuro";
-                    primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available;
-                    clicked => { root.toggle-theme(); }
-                }
-                ActionButton {
-                    label: "Cartera y cuentas";
-                    primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available;
-                    clicked => { if is-unlocked { root.portfolio-open = true; root.holding-status = ""; } else { root.unlock-open = true; root.unlock-status = "Desbloquea primero tu espacio local"; } }
-                }
-                ActionButton {
-                    label: "Importar CSV";
-                    primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available;
-                    clicked => { if is-unlocked { root.csv-import-open = true; root.csv-status = ""; } else { root.unlock-open = true; root.unlock-status = "Desbloquea primero tu espacio local"; } }
-                }
-                ActionButton { label: "Exportar CSV"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { if is-unlocked { root.export-open = true; root.export-status = ""; } } }
-                ActionButton {
-                    label: "+ Movimiento";
-                    primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available;
-                    clicked => {
-                        if is-unlocked {
-                            root.form-open = true;
-                            root.form-status = "";
-                        } else {
-                            root.unlock-open = true;
-                            root.unlock-status = "Desbloquea primero tu espacio local";
-                        }
-                    }
-                }
-            }
-            if unlock-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: available.with-alpha(0.6);
+                spacing: 10px;
                 VerticalLayout {
-                    padding: 18px; spacing: 10px;
-                    Text { text: is-unlocked ? "Base de datos desbloqueada" : "Desbloquea tu espacio local"; color: text-color; font-size: 18px; font-weight: 600; }
+                    horizontal-stretch: 1;
+                    spacing: 2px;
                     Text {
-                        text: is-unlocked ? "Tus datos están disponibles solo en este dispositivo." : "Elige una contraseña para crear la base o introduce la que ya usas. No se guarda ni se envía.";
-                        color: muted; font-size: 14px; wrap: word-wrap;
+                        text: active-section == 0 ? "Resumen" : active-section == 1 ? "Movimientos" : active-section == 2 ? "Suscripciones" : active-section == 3 ? "Presupuestos y ahorro" : active-section == 4 ? "Cuentas" : "Cartera";
+                        color: Theme.text;
+                        font-size: 28px;
+                        font-weight: 700;
                     }
-                    if !is-unlocked : LocalInput { value <=> root.unlock-input; placeholder: "Contraseña de la base local"; password: true; field-color: field; text-color: text-color; outline: border; }
-                    if !is-unlocked : LocalInput { value <=> root.unlock-confirmation; placeholder: "Repite la contraseña al crearla"; password: true; field-color: field; text-color: text-color; outline: border; }
-                    Text { text: unlock-status; color: expense; font-size: 13px; visible: !unlock-status.is-empty; }
-                    HorizontalBox {
-                        spacing: 12px;
-                        if !is-unlocked : ActionButton { label: "Desbloquear"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.unlock(unlock-input, unlock-confirmation); } }
-                        ActionButton { label: is-unlocked ? "Continuar" : "Ahora no"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.unlock-open = false; } }
-                    }
+                    Text { text: root.period-label; color: Theme.muted; font-size: 14px; }
+                }
+                if active-section == 1 : ActionButton { label: "Importar CSV"; clicked => { if (root.require-unlocked(true)) { root.csv-import-open = true; root.csv-status = ""; } } }
+                if active-section == 1 : ActionButton { label: "Exportar CSV"; clicked => { if (root.require-unlocked(true)) { root.export-open = true; root.export-status = ""; } } }
+                if active-section == 2 : ActionButton { label: "+ Suscripción"; primary: true; clicked => { if (root.require-unlocked(true)) { root.subscription-form-open = true; root.subscription-status = ""; } } }
+                if active-section == 3 : ActionButton { label: "+ Presupuesto u objetivo"; primary: true; min-width: 190px; clicked => { if (root.require-unlocked(true)) { root.planning-open = true; root.planning-status = ""; } } }
+                if active-section == 4 || active-section == 5 : ActionButton { label: "+ Anotar"; primary: true; clicked => { if (root.require-unlocked(true)) { root.portfolio-open = true; root.holding-status = ""; } } }
+                if active-section == 0 || active-section == 1 : ActionButton {
+                    label: "+ Movimiento";
+                    primary: true;
+                    min-width: 130px;
+                    clicked => { if (root.require-unlocked(true)) { root.form-open = true; root.form-status = ""; } }
                 }
             }
-            if form-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: border;
+
+            // ── 0 · Resumen ────────────────────────────────────────────────
+            if active-section == 0 : ScrollView {
                 VerticalLayout {
-                    padding: 18px; spacing: 10px;
-                    Text { text: editing-movement-id.is-empty ? "Nuevo movimiento" : "Editar movimiento seleccionado"; color: text-color; font-size: 18px; font-weight: 600; }
-                    HorizontalBox {
-                        spacing: 16px;
-                        LocalInput { value <=> root.account-input; placeholder: "Cuenta manual"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.category-input; placeholder: "Categoría (ej. alimentación)"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.description-input; placeholder: "Descripción"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
+                    spacing: 16px;
+                    padding-right: 12px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Kpi { title: "Ingresos"; value: income-value; hint: "acumulado"; accent: Theme.income; horizontal-stretch: 1; }
+                        Kpi { title: "Gastos"; value: expense-value; hint: "acumulado"; accent: Theme.expense; horizontal-stretch: 1; }
+                        Kpi { title: "Disponible"; value: balance-value; hint: "ingresos − gastos"; accent: Theme.blue; horizontal-stretch: 1; }
+                        Kpi { title: "Tasa de ahorro"; value: savings-rate-value; hint: "del ingreso acumulado"; accent: Theme.warn; horizontal-stretch: 1; }
                     }
-                    HorizontalBox {
-                        spacing: 10px;
-                        LocalInput { value <=> root.amount-input; placeholder: "Importe, ej. 12,50"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.date-input; placeholder: "AAAA-MM-DD"; field-color: field; text-color: text-color; outline: border; }
-                    }
-                    Text { text: form-status; color: expense; font-size: 13px; visible: !form-status.is-empty; }
-                    HorizontalBox {
-                        spacing: 16px;
-                        ActionButton { label: "Guardar gasto"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: expense; clicked => { root.save-movement(0, account-input, category-input, description-input, amount-input, date-input); } }
-                        ActionButton { label: "Guardar ingreso"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.save-movement(1, account-input, category-input, description-input, amount-input, date-input); } }
-                        ActionButton { label: "Cancelar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.form-open = false; } }
-                    }
-                }
-            }
-            if csv-import-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: available.with-alpha(0.6);
-                VerticalLayout { padding: 18px; spacing: 10px;
-                    Text { text: "Importar CSV local"; color: text-color; font-size: 18px; font-weight: 600; }
-                    Text { text: "Formato: fecha, descripción, importe, tipo, categoría, cuenta. La vista previa no guarda datos."; color: muted; font-size: 13px; wrap: word-wrap; }
-                    LocalInput { value <=> root.csv-path-input; placeholder: "Ruta local del archivo CSV"; field-color: field; text-color: text-color; outline: border; }
-                    HorizontalBox { spacing: 12px;
-                        ActionButton { label: "Ver vista previa"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.preview-csv(csv-path-input); } }
-                        ActionButton { label: "Confirmar importación"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.confirm-csv-import(); } }
-                        ActionButton { label: "Cerrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.csv-import-open = false; } }
-                    }
-                    Text { text: csv-status; color: expense; font-size: 13px; visible: !csv-status.is-empty; wrap: word-wrap; }
-                    Text { text: csv-preview-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                }
-            }
-            if export-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: available.with-alpha(0.6);
-                VerticalLayout { padding: 18px; spacing: 10px;
-                    Text { text: "Exportar CSV local"; color: text-color; font-size: 18px; font-weight: 600; }
-                    Text { text: "Indica una ruta de archivo nueva; nunca se sobrescribe un CSV existente."; color: muted; font-size: 13px; wrap: word-wrap; }
-                    LocalInput { value <=> root.export-path-input; placeholder: "Ruta local, ej. /home/usuario/movimientos.csv"; field-color: field; text-color: text-color; outline: border; }
-                    HorizontalBox { spacing: 12px; ActionButton { label: "Exportar"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.export-csv(export-path-input); } } ActionButton { label: "Cerrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.export-open = false; } } }
-                    Text { text: export-status; color: muted; font-size: 13px; wrap: word-wrap; }
-                }
-            }
-            if backup-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: available.with-alpha(0.6);
-                VerticalLayout {
-                    padding: 18px; spacing: 10px;
-                    Text { text: "Crear copia cifrada"; color: text-color; font-size: 18px; font-weight: 600; }
-                    Text { text: "Se crea un archivo nuevo local. No se sobrescribe ninguna copia existente."; color: muted; font-size: 14px; wrap: word-wrap; }
-                    LocalInput { value <=> root.backup-password-input; placeholder: "Contraseña de la base"; password: true; field-color: field; text-color: text-color; outline: border; }
-                    Text { text: backup-status; color: muted; font-size: 13px; visible: !backup-status.is-empty; wrap: word-wrap; }
-                    HorizontalBox {
-                        spacing: 12px;
-                        ActionButton { label: "Crear copia"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.create-backup(backup-password-input); } }
-                        ActionButton { label: "Cerrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.backup-open = false; root.backup-password-input = ""; } }
-                    }
-                }
-            }
-            if subscription-form-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: border;
-                VerticalLayout {
-                    padding: 18px; spacing: 10px;
-                    Text { text: "Nueva suscripción"; color: text-color; font-size: 18px; font-weight: 600; }
-                    HorizontalBox {
-                        spacing: 10px;
-                        LocalInput { value <=> root.subscription-name-input; placeholder: "Nombre (ej. música)"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
-                        LocalInput { value <=> root.subscription-amount-input; placeholder: "Importe, ej. 9,99"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.subscription-date-input; placeholder: "Próximo cobro AAAA-MM-DD"; field-color: field; text-color: text-color; outline: border; }
-                    }
-                    Text { text: subscription-status; color: expense; font-size: 13px; visible: !subscription-status.is-empty; }
-                    HorizontalBox {
-                        spacing: 12px;
-                        ActionButton { label: "Mensual"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.save-subscription(0, subscription-name-input, subscription-amount-input, subscription-date-input); } }
-                        ActionButton { label: "Anual"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.save-subscription(1, subscription-name-input, subscription-amount-input, subscription-date-input); } }
-                        ActionButton { label: "Cancelar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.subscription-form-open = false; } }
-                    }
-                }
-            }
-            if planning-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: border;
-                VerticalLayout {
-                    padding: 18px; spacing: 10px;
-                    Text { text: "Presupuestos y ahorro"; color: text-color; font-size: 18px; font-weight: 600; }
-                    Text { text: "El presupuesto se aplica al año y mes que indiques."; color: muted; font-size: 13px; wrap: word-wrap; }
-                    Text { text: "Nuevo presupuesto"; color: text-color; font-size: 15px; font-weight: 600; }
-                    HorizontalBox {
-                        spacing: 16px;
-                        LocalInput { value <=> root.budget-category-input; placeholder: "Categoría (ej. hogar)"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
-                        LocalInput { value <=> root.budget-limit-input; placeholder: "Límite, ej. 250,00"; field-color: field; text-color: text-color; outline: border; }
-                    }
-                    HorizontalBox {
-                        spacing: 16px;
-                        LocalInput { value <=> root.budget-year-input; placeholder: "Año"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.budget-month-input; placeholder: "Mes"; field-color: field; text-color: text-color; outline: border; }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    HorizontalBox {
-                        spacing: 16px;
-                        ActionButton { label: "Guardar presupuesto"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.save-budget(budget-category-input, budget-limit-input, budget-year-input, budget-month-input); } }
-                    }
-                    Text { text: "Nuevo objetivo de ahorro"; color: text-color; font-size: 15px; font-weight: 600; }
-                    HorizontalBox {
-                        spacing: 16px;
-                        LocalInput { value <=> root.goal-name-input; placeholder: "Objetivo (ej. colchón)"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
-                        LocalInput { value <=> root.goal-target-input; placeholder: "Objetivo total"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.goal-saved-input; placeholder: "Ahorrado"; field-color: field; text-color: text-color; outline: border; }
-                    }
-                    HorizontalBox {
-                        spacing: 16px;
-                        ActionButton { label: "Guardar objetivo"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.save-goal(goal-name-input, goal-target-input, goal-saved-input); } }
-                    }
-                    Text { text: "Regla de categorización local"; color: text-color; font-size: 15px; font-weight: 600; }
-                    Text { text: "Si la categoría queda vacía, la primera regla que coincida con la descripción la propondrá. No se envía ningún dato."; color: muted; font-size: 13px; wrap: word-wrap; }
-                    HorizontalBox {
-                        spacing: 16px;
-                        LocalInput { value <=> root.rule-pattern-input; placeholder: "Texto a buscar (ej. supermercado)"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
-                        LocalInput { value <=> root.rule-category-input; placeholder: "Categoría"; field-color: field; text-color: text-color; outline: border; }
-                        ActionButton { label: "Guardar regla"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.save-category-rule(rule-pattern-input, rule-category-input); } }
-                    }
-                    Text { text: "Reglas\n" + rule-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                    HorizontalBox {
-                        spacing: 12px;
-                        LocalInput { value <=> root.selected-rule-number; placeholder: "N.º de regla"; field-color: field; text-color: text-color; outline: border; }
-                        ActionButton { label: "Activar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.set-category-rule-active(selected-rule-number, true); } }
-                        ActionButton { label: "Desactivar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: expense; clicked => { root.set-category-rule-active(selected-rule-number, false); } }
-                    }
-                    Text { text: planning-status; color: expense; font-size: 13px; visible: !planning-status.is-empty; }
-                    Text { text: "Presupuestos\n" + budget-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                    Text { text: "Objetivos\n" + goal-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                    ActionButton { label: "Cerrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.planning-open = false; } }
-                }
-            }
-            if portfolio-open : Rectangle {
-                border-radius: 14px; background: surface; border-width: 1px; border-color: border;
-                VerticalLayout {
-                    padding: 18px; spacing: 10px;
-                    Text { text: "Cartera y comparación de cuentas"; color: text-color; font-size: 18px; font-weight: 600; }
-                    Text { text: "Datos manuales y locales. No hay cotizaciones, conexiones bancarias ni recomendaciones de compra."; color: muted; font-size: 13px; wrap: word-wrap; }
-                    Text { text: "Nueva posición"; color: text-color; font-size: 15px; font-weight: 600; }
-                    HorizontalBox { spacing: 12px;
-                        LocalInput { value <=> root.holding-account-input; placeholder: "Cuenta manual"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.holding-name-input; placeholder: "Activo"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.holding-symbol-input; placeholder: "Símbolo"; field-color: field; text-color: text-color; outline: border; }
-                    }
-                    HorizontalBox { spacing: 12px;
-                        LocalInput { value <=> root.holding-invested-input; placeholder: "Invertido"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.holding-value-input; placeholder: "Valor manual"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.holding-date-input; placeholder: "Fecha AAAA-MM-DD"; field-color: field; text-color: text-color; outline: border; }
-                        ActionButton { label: "Guardar posición"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.save-holding(holding-account-input, holding-name-input, holding-symbol-input, holding-invested-input, holding-value-input, holding-date-input); } }
-                    }
-                    Text { text: holding-status; color: expense; font-size: 13px; visible: !holding-status.is-empty; }
-                    Text { text: "Posiciones\n" + holding-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                    Text { text: "Comparación de cuentas"; color: text-color; font-size: 15px; font-weight: 600; }
-                    Text { text: "Anota la URL oficial y la fecha de consulta. La aplicación no ordena ni recomienda entidades."; color: muted; font-size: 13px; wrap: word-wrap; }
-                    HorizontalBox { spacing: 12px;
-                        LocalInput { value <=> root.bank-institution-input; placeholder: "Entidad"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.bank-product-input; placeholder: "Producto"; field-color: field; text-color: text-color; outline: border; }
-                        LocalInput { value <=> root.bank-fee-input; placeholder: "Comisión mensual"; field-color: field; text-color: text-color; outline: border; }
-                    }
-                    HorizontalBox { spacing: 12px;
-                        LocalInput { value <=> root.bank-notes-input; placeholder: "Condiciones visibles"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
-                        LocalInput { value <=> root.bank-source-input; placeholder: "URL oficial https://"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
-                        LocalInput { value <=> root.bank-date-input; placeholder: "Fecha AAAA-MM-DD"; field-color: field; text-color: text-color; outline: border; }
-                        ActionButton { label: "Guardar comparación"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.save-bank-offer(bank-institution-input, bank-product-input, bank-fee-input, bank-notes-input, bank-source-input, bank-date-input); } }
-                    }
-                    Text { text: "Comparativas\n" + bank-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                    ActionButton { label: "Cerrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.portfolio-open = false; } }
-                }
-            }
-            Text { text: "Octubre 2026 · Introduce tus gastos y tus ingresos manualmente"; color: muted; font-size: 15px; }
-            HorizontalBox {
-                spacing: 16px;
-                MetricCard { title: "Ingresos"; value: income-value; accent: income; surface: surface; text-color: text-color; }
-                MetricCard { title: "Gastos"; value: expense-value; accent: expense; surface: surface; text-color: text-color; }
-                MetricCard { title: "Disponible"; value: balance-value; accent: available; surface: surface; text-color: text-color; horizontal-stretch: 1; }
-            }
-            HorizontalBox {
-                spacing: 16px;
-                Rectangle {
-                    horizontal-stretch: 1; border-radius: 14px; background: surface; border-width: 1px; border-color: border;
-                    VerticalLayout {
-                        padding: 18px; spacing: 14px;
-                        Text { text: "Movimientos guardados"; color: text-color; font-size: 18px; font-weight: 600; }
-                        Text { text: recent-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                        Rectangle { height: 8px; }
-                        Text { text: movement-list-text; color: text-color; font-size: 14px; wrap: word-wrap; }
-                        HorizontalBox { spacing: 10px;
-                            LocalInput { value <=> root.search-text-input; placeholder: "Buscar"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
-                            LocalInput { value <=> root.filter-account-input; placeholder: "Cuenta"; field-color: field; text-color: text-color; outline: border; }
-                            LocalInput { value <=> root.filter-category-input; placeholder: "Categoría"; field-color: field; text-color: text-color; outline: border; }
-                        }
-                        HorizontalBox { spacing: 10px;
-                            LocalInput { value <=> root.filter-type-input; placeholder: "Tipo: gasto/ingreso"; field-color: field; text-color: text-color; outline: border; }
-                            LocalInput { value <=> root.filter-year-input; placeholder: "Año"; field-color: field; text-color: text-color; outline: border; }
-                            LocalInput { value <=> root.filter-month-input; placeholder: "Mes"; field-color: field; text-color: text-color; outline: border; }
-                            ActionButton { label: "Filtrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.filter-movements(search-text-input, filter-account-input, filter-category-input, filter-type-input, filter-year-input, filter-month-input); } }
-                        }
-                        Text { text: "Gastos por categoría\n" + category-analysis-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                        Text { text: "Beneficiarios locales\n" + beneficiary-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                        Text { text: "Conciliación\n" + reconciliation-summary-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                        Text { text: "Informe del periodo\n" + period-report-text; color: muted; font-size: 13px; wrap: word-wrap; }
-                        Text { text: "Interpretación: los datos son manuales y locales; no hay cotizaciones ni recomendaciones financieras."; color: muted; font-size: 12px; wrap: word-wrap; }
-                        Text { text: "Introduce el número de la lista del registro que quieras revisar."; color: muted; font-size: 13px; wrap: word-wrap; }
-                        HorizontalBox {
-                            spacing: 16px;
-                            LocalInput { value <=> root.selected-movement-number; placeholder: "N.º (1 = primero)"; field-color: field; text-color: text-color; outline: border; }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                        Text { text: delete-status; color: expense; font-size: 13px; visible: !delete-status.is-empty; }
-                        if !delete-confirmation-open : HorizontalBox {
-                            spacing: 16px;
-                            ActionButton { label: "Editar seleccionado"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.edit-movement(root.selected-movement-number); } }
-                            ActionButton {
-                                label: "Eliminar seleccionado"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: expense;
-                                clicked => { root.pending-delete-number = root.selected-movement-number; root.delete-confirmation-open = true; root.delete-status = ""; }
-                            }
-                            ActionButton { label: "Conciliar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.set-movement-reconciled(root.selected-movement-number, true); } }
-                            ActionButton { label: "Deshacer conciliación"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.set-movement-reconciled(root.selected-movement-number, false); } }
-                        }
-                        if delete-confirmation-open : VerticalLayout {
-                            spacing: 14px;
-                            Text { text: "Esta acción elimina el movimiento n.º " + pending-delete-number + ". Comprueba que es el registro correcto."; color: expense; font-size: 13px; wrap: word-wrap; }
-                            HorizontalBox {
-                                spacing: 16px;
-                                ActionButton { label: "Sí, eliminar"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: expense; clicked => { root.delete-movement(root.pending-delete-number); } }
-                                ActionButton { label: "Cancelar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.delete-confirmation-open = false; } }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Card {
+                            horizontal-stretch: 2;
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 12px;
+                                alignment: start;
+                                SectionTitle { text: "Gastos por categoría"; note: "todo el histórico"; }
+                                if category-bars.length == 0 : EmptyState { title: "Sin gastos todavía"; body: "Cuando registres gastos verás aquí en qué categorías se va tu dinero."; }
+                                for bar in category-bars : VerticalLayout {
+                                    spacing: 5px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: bar.name; color: Theme.text; font-size: 14px; horizontal-stretch: 1; overflow: elide; }
+                                        Text { text: bar.share; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                        Text { text: bar.amount; color: Theme.text; font-size: 14px; font-weight: 650; min-width: 90px; horizontal-alignment: right; }
+                                    }
+                                    Bar { ratio: bar.ratio; fill: Theme.blue; }
+                                }
                             }
                         }
-                        Rectangle { vertical-stretch: 1; }
+                        Card {
+                            horizontal-stretch: 1;
+                            min-width: 280px;
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 10px;
+                                alignment: start;
+                                SectionTitle { text: "Próximos pagos"; }
+                                if subscription-rows.length == 0 : EmptyState { title: "Sin suscripciones"; body: "Añade tus pagos recurrentes para ver cuándo vencen."; }
+                                for sub in subscription-rows : HorizontalLayout {
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text { text: sub.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                                        Text { text: sub.date + " · " + sub.frequency; color: Theme.muted; font-size: 12px; }
+                                    }
+                                    Text { text: sub.amount; color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; }
+                                }
+                                Text { text: subscription-total-text; color: Theme.muted; font-size: 12px; wrap: word-wrap; visible: !subscription-total-text.is-empty; }
+                            }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                SectionTitle { text: "Últimos movimientos"; note: root.recent-text; horizontal-stretch: 1; }
+                                ActionButton { label: "Ver todos →"; min-width: 110px; height: 32px; clicked => { root.navigate(1); } }
+                            }
+                            if movement-rows.length == 0 : EmptyState { title: "Aún no hay movimientos"; body: "Pulsa «+ Movimiento» para registrar tu primer gasto o ingreso."; }
+                            for row[i] in movement-rows : MovementLine {
+                                visible: i < 6;
+                                height: i < 6 ? 40px : 0px;
+                                data: row;
+                                compact: true;
+                                clicked => { root.selected-movement-number = "\{row.number}"; root.navigate(1); }
+                            }
+                        }
+                    }
+                    if goal-rows.length > 0 : Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            alignment: start;
+                            SectionTitle { text: "Objetivos de ahorro"; }
+                            for goal in goal-rows : VerticalLayout {
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    Text { text: goal.name; color: Theme.text; font-size: 14px; horizontal-stretch: 1; }
+                                    Text { text: goal.saved + " de " + goal.target + " · " + goal.percent; color: Theme.muted; font-size: 13px; }
+                                }
+                                Bar { ratio: goal.ratio; fill: Theme.income; }
+                            }
+                        }
                     }
                 }
-                Rectangle {
-                    width: 280px; border-radius: 14px; background: surface; border-width: 1px; border-color: border;
-                    VerticalLayout {
-                        padding: 18px; spacing: 14px;
-                        Text { text: "Próximos pagos"; color: text-color; font-size: 18px; font-weight: 600; }
-                        Text { text: subscription-list-text; color: muted; font-size: 14px; wrap: word-wrap; }
-                        ActionButton { label: "+ Suscripción"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { if is-unlocked { root.subscription-form-open = true; root.subscription-status = ""; } else { root.unlock-open = true; root.unlock-status = "Desbloquea primero tu espacio local"; } } }
-                        ActionButton { label: "Copia cifrada"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { if is-unlocked { root.backup-open = true; root.backup-status = ""; } else { root.unlock-open = true; root.unlock-status = "Desbloquea primero tu espacio local"; } } }
-                        ActionButton { label: "Planificar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { if is-unlocked { root.planning-open = true; root.planning-status = ""; } else { root.unlock-open = true; root.unlock-status = "Desbloquea primero tu espacio local"; } } }
-                        Rectangle { vertical-stretch: 1; }
-                        Text { text: "Sin datos compartidos"; color: available; font-size: 13px; }
+            }
+
+            // ── 1 · Movimientos ────────────────────────────────────────────
+            if active-section == 1 : Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LocalInput { value <=> root.search-text-input; placeholder: "Buscar en la descripción"; horizontal-stretch: 2; }
+                        LocalInput { value <=> root.filter-account-input; placeholder: "Cuenta"; horizontal-stretch: 1; }
+                        LocalInput { value <=> root.filter-category-input; placeholder: "Categoría"; horizontal-stretch: 1; }
+                        LocalInput { value <=> root.filter-type-input; placeholder: "gasto / ingreso"; horizontal-stretch: 1; }
+                        LocalInput { value <=> root.filter-year-input; placeholder: "Año"; min-width: 80px; max-width: 90px; }
+                        LocalInput { value <=> root.filter-month-input; placeholder: "Mes"; min-width: 70px; max-width: 80px; }
+                        ActionButton { label: "Filtrar"; primary: true; min-width: 84px; clicked => { root.filter-movements(search-text-input, filter-account-input, filter-category-input, filter-type-input, filter-year-input, filter-month-input); } }
+                        ActionButton {
+                            label: "Limpiar";
+                            min-width: 84px;
+                            clicked => {
+                                root.search-text-input = ""; root.filter-account-input = ""; root.filter-category-input = "";
+                                root.filter-type-input = ""; root.filter-year-input = ""; root.filter-month-input = "";
+                                root.filter-movements("", "", "", "", "", "");
+                            }
+                        }
+                    }
+                    Text { text: period-report-text; color: Theme.muted; font-size: 13px; }
+                }
+            }
+            if active-section == 1 : Card {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 0;
+                    // Cabecera de la tabla
+                    Rectangle {
+                        height: 34px;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            Text { text: "N.º"; width: 34px; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "FECHA"; width: 88px; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "CATEGORÍA"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "DESCRIPCIÓN"; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: "CUENTA"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "✓"; width: 20px; color: Theme.muted; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                            Text { text: "IMPORTE"; width: 124px; color: Theme.muted; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-alignment: right; }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    if movement-rows.length == 0 : EmptyState {
+                        vertical-stretch: 1;
+                        title: "No hay movimientos que mostrar";
+                        body: "Registra uno con «+ Movimiento», impórtalos desde un CSV o cambia los filtros.";
+                    }
+                    if movement-rows.length > 0 : ListView {
+                        vertical-stretch: 1;
+                        for row in movement-rows : MovementLine {
+                            data: row;
+                            selected: selected-movement-number == "\{row.number}";
+                            clicked => { root.selected-movement-number = "\{row.number}"; root.delete-confirmation-open = false; root.delete-status = ""; }
+                        }
+                    }
+                }
+            }
+            if active-section == 1 : Card {
+                height: 64px;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    if !delete-confirmation-open : Text {
+                        text: selected-movement-number.is-empty ? "Haz clic en un movimiento para editarlo, conciliarlo o eliminarlo" : "Seleccionado: movimiento n.º " + selected-movement-number;
+                        color: selected-movement-number.is-empty ? Theme.muted : Theme.text;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if !delete-confirmation-open : ActionButton { label: "Editar"; enabled: !selected-movement-number.is-empty; clicked => { root.edit-movement(root.selected-movement-number); } }
+                    if !delete-confirmation-open : ActionButton { label: "Conciliar"; enabled: !selected-movement-number.is-empty; accent: Theme.income; clicked => { root.set-movement-reconciled(root.selected-movement-number, true); } }
+                    if !delete-confirmation-open : ActionButton { label: "Deshacer conciliación"; min-width: 170px; enabled: !selected-movement-number.is-empty; clicked => { root.set-movement-reconciled(root.selected-movement-number, false); } }
+                    if !delete-confirmation-open : ActionButton { label: "Eliminar"; enabled: !selected-movement-number.is-empty; accent: Theme.expense; clicked => { root.pending-delete-number = root.selected-movement-number; root.delete-confirmation-open = true; root.delete-status = ""; } }
+                    if delete-confirmation-open : Text {
+                        text: "¿Eliminar el movimiento n.º " + pending-delete-number + "? No se puede deshacer.";
+                        color: Theme.expense;
+                        font-size: 14px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if delete-confirmation-open : ActionButton { label: "Sí, eliminar"; primary: true; accent: Theme.expense; clicked => { root.delete-movement(root.pending-delete-number); } }
+                    if delete-confirmation-open : ActionButton { label: "Cancelar"; clicked => { root.delete-confirmation-open = false; } }
+                }
+            }
+            if active-section == 1 && !delete-status.is-empty : Text { text: delete-status; color: Theme.expense; font-size: 13px; }
+
+            // ── 2 · Suscripciones ──────────────────────────────────────────
+            if active-section == 2 : Card {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 12px;
+                        Text { text: "PRÓXIMO COBRO"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 700; }
+                        Text { text: "FRECUENCIA"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 700; }
+                        Text { text: "NOMBRE"; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-stretch: 1; }
+                        Text { text: "IMPORTE"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 700; horizontal-alignment: right; }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    if subscription-rows.length == 0 : EmptyState { vertical-stretch: 1; title: "No hay suscripciones"; body: "Añade pagos recurrentes (música, almacenamiento, seguros…) para anticipar cuándo se cobran."; }
+                    if subscription-rows.length > 0 : ListView {
+                        vertical-stretch: 1;
+                        for sub in subscription-rows : Rectangle {
+                            height: 42px;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 12px;
+                                Text { text: sub.date; width: 120px; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+                                Text { text: sub.frequency; width: 110px; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+                                Text { text: sub.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                Text { text: sub.amount; width: 110px; color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; horizontal-alignment: right; }
+                            }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Text { text: subscription-total-text; color: Theme.muted; font-size: 13px; }
+                }
+            }
+
+            // ── 3 · Presupuestos y ahorro ──────────────────────────────────
+            if active-section == 3 : ScrollView {
+                VerticalLayout {
+                    spacing: 16px;
+                    padding-right: 12px;
+                    alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            alignment: start;
+                            SectionTitle { text: "Presupuestos por categoría"; note: "gasto acumulado frente al límite"; }
+                            if budget-rows.length == 0 : EmptyState { title: "Sin presupuestos"; body: "Define un límite mensual por categoría y sigue cuánto llevas gastado."; }
+                            for b in budget-rows : VerticalLayout {
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: b.category; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-stretch: 1; }
+                                    Text { text: b.spent + " de " + b.limit; color: Theme.muted; font-size: 13px; }
+                                    Text { text: b.percent; color: b.ratio > 1.0 ? Theme.expense : b.ratio >= 0.8 ? Theme.warn : Theme.income; font-size: 13px; font-weight: 700; min-width: 54px; horizontal-alignment: right; }
+                                }
+                                Bar { ratio: b.ratio; fill: b.ratio > 1.0 ? Theme.expense : b.ratio >= 0.8 ? Theme.warn : Theme.income; }
+                            }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            alignment: start;
+                            SectionTitle { text: "Objetivos de ahorro"; }
+                            if goal-rows.length == 0 : EmptyState { title: "Sin objetivos"; body: "Crea un objetivo (colchón, viaje…) y anota lo que llevas ahorrado."; }
+                            for goal in goal-rows : VerticalLayout {
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    Text { text: goal.name; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-stretch: 1; }
+                                    Text { text: goal.saved + " de " + goal.target + " · " + goal.percent; color: Theme.muted; font-size: 13px; }
+                                }
+                                Bar { ratio: goal.ratio; fill: Theme.blue; }
+                            }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 8px;
+                            SectionTitle { text: "Reglas de categorización"; note: "propuestas locales según la descripción"; }
+                            Text { text: rule-list-text; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+
+            // ── 4 · Cuentas ────────────────────────────────────────────────
+            if active-section == 4 : ScrollView {
+                VerticalLayout {
+                    spacing: 16px;
+                    padding-right: 12px;
+                    alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            SectionTitle { text: "Comparación de cuentas"; note: "datos anotados a mano con su fuente oficial"; }
+                            Text { text: bank-list-text; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                            Text { text: "La aplicación no ordena ni recomienda entidades."; color: Theme.muted; font-size: 12px; }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            SectionTitle { text: "Conciliación"; }
+                            Text { text: reconciliation-summary-text; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+
+            // ── 5 · Cartera ────────────────────────────────────────────────
+            if active-section == 5 : ScrollView {
+                VerticalLayout {
+                    spacing: 16px;
+                    padding-right: 12px;
+                    alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            SectionTitle { text: "Posiciones anotadas"; note: "valores manuales, sin cotizaciones"; }
+                            Text { text: holding-list-text; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                            Text { text: "Seguimiento educativo: no hay recomendaciones de compra, venta ni mantenimiento."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        }
                     }
                 }
             }
         }
+    }
+
+    // ── Ventanas modales (siempre encima del contenido) ─────────────────────
+    if unlock-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: is-unlocked ? "Base de datos desbloqueada" : "Desbloquea tu espacio local";
+        dialog-width: 480px; dialog-height: is-unlocked ? 220px : 380px;
+        close => { root.unlock-open = false; }
+        Text { text: is-unlocked ? "Tus datos están disponibles solo en este dispositivo." : "Elige una contraseña para crear la base o introduce la que ya usas. No se guarda ni se envía."; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+        if !is-unlocked : LocalInput { value <=> root.unlock-input; placeholder: "Contraseña de la base local"; password: true; }
+        if !is-unlocked : LocalInput { value <=> root.unlock-confirmation; placeholder: "Repite la contraseña al crearla"; password: true; }
+        Text { text: unlock-status; color: Theme.expense; font-size: 13px; visible: !unlock-status.is-empty; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            if !is-unlocked : ActionButton { label: "Desbloquear"; primary: true; clicked => { root.unlock(unlock-input, unlock-confirmation); } }
+            ActionButton { label: is-unlocked ? "Continuar" : "Ahora no"; clicked => { root.unlock-open = false; } }
+        }
+    }
+
+    if form-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: editing-movement-id.is-empty ? "Nuevo movimiento" : "Editar movimiento";
+        dialog-width: 640px; dialog-height: 300px;
+        close => { root.form-open = false; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.description-input; placeholder: "Descripción"; horizontal-stretch: 2; }
+            LocalInput { value <=> root.category-input; placeholder: "Categoría (ej. alimentación)"; horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.amount-input; placeholder: "Importe, ej. 12,50"; }
+            LocalInput { value <=> root.date-input; placeholder: "AAAA-MM-DD"; }
+            LocalInput { value <=> root.account-input; placeholder: "Cuenta manual"; }
+        }
+        Text { text: form-status; color: Theme.expense; font-size: 13px; visible: !form-status.is-empty; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            ActionButton { label: "Guardar gasto"; primary: true; accent: Theme.expense; min-width: 130px; clicked => { root.save-movement(0, account-input, category-input, description-input, amount-input, date-input); } }
+            ActionButton { label: "Guardar ingreso"; primary: true; accent: Theme.income; min-width: 130px; clicked => { root.save-movement(1, account-input, category-input, description-input, amount-input, date-input); } }
+            ActionButton { label: "Cancelar"; clicked => { root.form-open = false; } }
+        }
+    }
+
+    if csv-import-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Importar CSV local";
+        dialog-width: 680px; dialog-height: 520px;
+        close => { root.csv-import-open = false; }
+        Text { text: "Formato: fecha, descripción, importe, tipo, categoría, cuenta. La vista previa no guarda datos."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        LocalInput { value <=> root.csv-path-input; placeholder: "Ruta local del archivo CSV"; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            ActionButton { label: "Ver vista previa"; primary: true; min-width: 140px; clicked => { root.preview-csv(csv-path-input); } }
+            ActionButton { label: "Confirmar importación"; accent: Theme.income; min-width: 170px; clicked => { root.confirm-csv-import(); } }
+            ActionButton { label: "Cerrar"; clicked => { root.csv-import-open = false; } }
+        }
+        Text { text: csv-status; color: Theme.warn; font-size: 13px; visible: !csv-status.is-empty; wrap: word-wrap; }
+        Text { text: csv-preview-text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    }
+
+    if export-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Exportar CSV local";
+        dialog-width: 600px; dialog-height: 290px;
+        close => { root.export-open = false; }
+        Text { text: "Indica una ruta de archivo nueva; nunca se sobrescribe un CSV existente."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        LocalInput { value <=> root.export-path-input; placeholder: "Ruta local, ej. /home/usuario/movimientos.csv"; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            ActionButton { label: "Exportar"; primary: true; clicked => { root.export-csv(export-path-input); } }
+            ActionButton { label: "Cerrar"; clicked => { root.export-open = false; } }
+        }
+        Text { text: export-status; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    }
+
+    if backup-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Crear copia cifrada";
+        dialog-width: 560px; dialog-height: 290px;
+        close => { root.backup-open = false; root.backup-password-input = ""; }
+        Text { text: "Se crea un archivo nuevo local. No se sobrescribe ninguna copia existente."; color: Theme.muted; font-size: 14px; wrap: word-wrap; }
+        LocalInput { value <=> root.backup-password-input; placeholder: "Contraseña de la base"; password: true; }
+        Text { text: backup-status; color: Theme.muted; font-size: 13px; visible: !backup-status.is-empty; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            ActionButton { label: "Crear copia"; primary: true; clicked => { root.create-backup(backup-password-input); } }
+            ActionButton { label: "Cerrar"; clicked => { root.backup-open = false; root.backup-password-input = ""; } }
+        }
+    }
+
+    if subscription-form-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Nueva suscripción";
+        dialog-width: 640px; dialog-height: 320px;
+        close => { root.subscription-form-open = false; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.subscription-name-input; placeholder: "Nombre (ej. música)"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.subscription-amount-input; placeholder: "Importe, ej. 9,99"; }
+            LocalInput { value <=> root.subscription-date-input; placeholder: "Próximo cobro AAAA-MM-DD"; }
+        }
+        Text { text: subscription-status; color: Theme.expense; font-size: 13px; visible: !subscription-status.is-empty; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            ActionButton { label: "Guardar mensual"; primary: true; min-width: 140px; clicked => { root.save-subscription(0, subscription-name-input, subscription-amount-input, subscription-date-input); } }
+            ActionButton { label: "Guardar anual"; min-width: 130px; clicked => { root.save-subscription(1, subscription-name-input, subscription-amount-input, subscription-date-input); } }
+            ActionButton { label: "Cancelar"; clicked => { root.subscription-form-open = false; } }
+        }
+    }
+
+    if planning-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Presupuestos, ahorro y reglas";
+        dialog-width: 720px; dialog-height: 700px;
+        close => { root.planning-open = false; }
+        Text { text: "Nuevo presupuesto"; color: Theme.text; font-size: 15px; font-weight: 700; }
+        Text { text: "Se aplica al año y mes que indiques."; color: Theme.muted; font-size: 13px; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.budget-category-input; placeholder: "Categoría (ej. hogar)"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.budget-limit-input; placeholder: "Límite, ej. 250,00"; }
+            LocalInput { value <=> root.budget-year-input; placeholder: "Año"; min-width: 80px; max-width: 90px; }
+            LocalInput { value <=> root.budget-month-input; placeholder: "Mes"; min-width: 70px; max-width: 80px; }
+        }
+        HorizontalLayout { alignment: start; ActionButton { label: "Guardar presupuesto"; primary: true; min-width: 170px; clicked => { root.save-budget(budget-category-input, budget-limit-input, budget-year-input, budget-month-input); } } }
+        Text { text: "Nuevo objetivo de ahorro"; color: Theme.text; font-size: 15px; font-weight: 700; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.goal-name-input; placeholder: "Objetivo (ej. colchón)"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.goal-target-input; placeholder: "Objetivo total"; }
+            LocalInput { value <=> root.goal-saved-input; placeholder: "Ahorrado"; }
+        }
+        HorizontalLayout { alignment: start; ActionButton { label: "Guardar objetivo"; primary: true; accent: Theme.income; min-width: 150px; clicked => { root.save-goal(goal-name-input, goal-target-input, goal-saved-input); } } }
+        Text { text: "Regla de categorización"; color: Theme.text; font-size: 15px; font-weight: 700; }
+        Text { text: "Si la categoría queda vacía, la primera regla activa que coincida con la descripción la propondrá."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.rule-pattern-input; placeholder: "Texto a buscar (ej. supermercado)"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.rule-category-input; placeholder: "Categoría"; }
+            ActionButton { label: "Guardar regla"; primary: true; min-width: 120px; clicked => { root.save-category-rule(rule-pattern-input, rule-category-input); } }
+        }
+        Text { text: rule-list-text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            LocalInput { value <=> root.selected-rule-number; placeholder: "N.º de regla"; min-width: 120px; max-width: 140px; }
+            ActionButton { label: "Activar"; accent: Theme.income; clicked => { root.set-category-rule-active(selected-rule-number, true); } }
+            ActionButton { label: "Desactivar"; accent: Theme.expense; clicked => { root.set-category-rule-active(selected-rule-number, false); } }
+        }
+        Text { text: planning-status; color: Theme.expense; font-size: 13px; visible: !planning-status.is-empty; wrap: word-wrap; }
+        HorizontalLayout { alignment: start; ActionButton { label: "Cerrar"; clicked => { root.planning-open = false; } } }
+    }
+
+    if portfolio-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Cartera y comparación de cuentas";
+        dialog-width: 760px; dialog-height: 640px;
+        close => { root.portfolio-open = false; }
+        Text { text: "Datos manuales y locales. No hay cotizaciones, conexiones bancarias ni recomendaciones de compra."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Text { text: "Nueva posición"; color: Theme.text; font-size: 15px; font-weight: 700; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.holding-account-input; placeholder: "Cuenta manual"; }
+            LocalInput { value <=> root.holding-name-input; placeholder: "Activo"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.holding-symbol-input; placeholder: "Símbolo"; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.holding-invested-input; placeholder: "Invertido"; }
+            LocalInput { value <=> root.holding-value-input; placeholder: "Valor manual"; }
+            LocalInput { value <=> root.holding-date-input; placeholder: "AAAA-MM-DD"; }
+        }
+        HorizontalLayout { alignment: start; ActionButton { label: "Guardar posición"; primary: true; min-width: 150px; clicked => { root.save-holding(holding-account-input, holding-name-input, holding-symbol-input, holding-invested-input, holding-value-input, holding-date-input); } } }
+        Text { text: holding-status; color: Theme.expense; font-size: 13px; visible: !holding-status.is-empty; wrap: word-wrap; }
+        Text { text: "Comparación de cuentas"; color: Theme.text; font-size: 15px; font-weight: 700; }
+        Text { text: "Anota la URL oficial y la fecha de consulta. La aplicación no ordena ni recomienda entidades."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.bank-institution-input; placeholder: "Entidad"; }
+            LocalInput { value <=> root.bank-product-input; placeholder: "Producto"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.bank-fee-input; placeholder: "Comisión mensual"; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.bank-notes-input; placeholder: "Condiciones visibles"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.bank-source-input; placeholder: "URL oficial https://"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.bank-date-input; placeholder: "AAAA-MM-DD"; }
+        }
+        HorizontalLayout { alignment: start; spacing: 10px; ActionButton { label: "Guardar comparación"; primary: true; accent: Theme.income; min-width: 170px; clicked => { root.save-bank-offer(bank-institution-input, bank-product-input, bank-fee-input, bank-notes-input, bank-source-input, bank-date-input); } } ActionButton { label: "Cerrar"; clicked => { root.portfolio-open = false; } } }
     }
 }

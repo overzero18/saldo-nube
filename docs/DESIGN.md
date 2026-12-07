@@ -40,3 +40,10 @@ Las referencias son inspiración de estructura visual; no se reutilizarán sus i
 
 Los campos son componentes propios y no dependen del tema nativo. En modo claro usan fondo azul grisáceo suave, borde visible y texto oscuro; en modo oscuro, fondo profundo y texto claro. Así se mantiene contraste suficiente para contraseña, categoría, descripción, importe y fecha.
 
+## Rediseño de diciembre de 2026
+
+- **Navegación real:** la barra lateral cambia de página; las acciones de cada página están en su cabecera y los formularios son ventanas modales que se cierran con ✕.
+- **Jerarquía:** primero los indicadores, después el desglose por categoría y los próximos pagos, y al final la lista. Los gráficos son barras sencillas: los porcentajes solo comparan partes del total, nunca periodos.
+- **Color con significado:** verde para ingresos y presupuestos en regla, rojo para gastos y presupuestos superados, ámbar para el 80 % o más y azul para acciones y selección. El color nunca es la única señal: los importes llevan signo y los presupuestos muestran su porcentaje.
+- **Tema:** colores centralizados en `Theme`; claro y oscuro comparten estructura y contraste.
+- **Referencias estudiadas:** Actual Budget (reglas, programación e informes), HomeBank y Money Manager Ex (tablas, presupuesto y previsión con operaciones programadas), y las guías de paneles de Simplifi y Monarch (resumen primero, previsión etiquetada, datos incompletos señalados).

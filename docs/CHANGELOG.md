@@ -4,6 +4,26 @@ Este archivo se actualiza en cada cambio funcional, técnico o de seguridad.
 
 ## Sin publicar
 
+### Cambiado — 2026-12-07 (rediseño de la interfaz)
+
+- Interfaz rehecha tras comparar con Actual Budget, HomeBank, Money Manager Ex y los paneles de Simplifi y Monarch: cada sección del menú es ahora una página real (Resumen, Movimientos, Suscripciones, Presupuestos y ahorro, Cuentas, Cartera) y los formularios pasan a ventanas modales en lugar de apilarse sobre el contenido.
+- Resumen: cuatro indicadores (ingresos, gastos, disponible y tasa de ahorro), barras de gasto por categoría con su porcentaje, próximos pagos con el coste mensual estimado y últimos movimientos. Los importes se muestran con separador de millares (`2.450,00 €`); el campo de edición sigue sin separador.
+- Movimientos: tabla con columnas, etiquetas de categoría, importes con signo y color, indicador de conciliación y selección por clic; las acciones (editar, conciliar, deshacer, eliminar) se activan al elegir una fila y la eliminación se confirma en la propia barra. Se añade el botón «Limpiar» a los filtros.
+- Presupuestos: barras de progreso en verde, ámbar (≥ 80 %) y rojo (> 100 %); objetivos de ahorro con barra y porcentaje.
+- Tema único (`Theme`) en Slint para modo claro y oscuro, con estados de ratón en botones y animaciones breves; botones deshabilitados cuando no hay selección.
+- Las fechas por defecto de los formularios usan la fecha de hoy en lugar de una fecha fija.
+- Sin cambios de dominio, persistencia, esquema, cifrado ni dependencias; no se añade red ni procesos residentes.
+
+### Corregido — 2026-12-07
+
+- El número de un movimiento en una lista filtrada correspondía a la posición dentro del filtro, pero editar, eliminar y conciliar buscaban esa posición en la lista completa, de modo que podían actuar sobre otro movimiento. Ahora el número es siempre la posición en la lista completa, también al filtrar.
+- Las etiquetas del resumen indican «acumulado»: los totales siempre han sumado todos los movimientos, no solo los del mes en curso.
+
+### Técnico — 2026-12-07
+
+- `main` delega en `build_window`, que permite dirigir la ventana real con una base temporal en pruebas visuales. Nuevas pruebas de formato de millares, tasa de ahorro y conversión de fecha (32 pruebas del workspace correctas).
+- `serde_json` actualizado a 1.0.157 por RUSTSEC-2026-0649 y RUSTSEC-2026-0650.
+
 ### Documentación — 2026-10-31
 
 - Añadidas la especificación de producto, las convenciones de código y las instrucciones para agentes. Reutilizan la documentación existente de arquitectura, seguridad, persistencia y diseño, sin introducir herramientas ni dependencias.
