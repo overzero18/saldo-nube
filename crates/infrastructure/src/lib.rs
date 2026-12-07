@@ -3,7 +3,8 @@
 use finanzas_application::LedgerRepository;
 use finanzas_domain::{
     BankOffer, BillingFrequency, CategoryBudget, CategoryRule, DomainError, LocalDate, Money,
-    Movement, MovementKind, PortfolioHolding, Reconciliation, SavingsGoal, Subscription,
+    Movement, MovementKind, PortfolioHolding, Reconciliation, RecurringMovement, SavingsGoal,
+    Subscription,
 };
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -232,6 +233,31 @@ fn migrate(connection: &mut Connection) -> Result<(), rusqlite::Error> {
         transaction.execute_batch("CREATE TABLE reconciliations (movement_id TEXT PRIMARY KEY NOT NULL, reconciled_on TEXT NOT NULL, FOREIGN KEY(movement_id) REFERENCES movements(id)); INSERT INTO schema_migrations(version) VALUES (5);")?;
         transaction.commit()?;
     }
+    let migration_six_applied: Option<i64> = connection
+        .query_row(
+            "SELECT version FROM schema_migrations WHERE version = 6",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if migration_six_applied.is_none() {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(
+            "CREATE TABLE recurring_movements (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 account_id TEXT NOT NULL,
+                 category TEXT NOT NULL,
+                 description TEXT NOT NULL,
+                 kind INTEGER NOT NULL CHECK(kind IN (0, 1)),
+                 amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+                 frequency TEXT NOT NULL CHECK(frequency IN ('monthly', 'yearly')),
+                 next_date TEXT NOT NULL,
+                 FOREIGN KEY(account_id) REFERENCES accounts(id)
+             );
+             INSERT INTO schema_migrations(version) VALUES (6);",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }
 
@@ -336,6 +362,97 @@ impl LedgerRepository for SqlCipherLedger {
             )?;
             if changed != 1 {
                 // Al soltar la transacción sin confirmar, SQLite revierte todo.
+                return Err(rusqlite::Error::StatementChangedRows(changed).into());
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn save_recurring_movement(&mut self, recurring: RecurringMovement) -> Result<(), Self::Error> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO accounts(id, label) VALUES (?1, ?1)",
+            [&recurring.account_id],
+        )?;
+        self.connection.execute(
+            "INSERT INTO recurring_movements(id, account_id, category, description, kind, amount_cents, frequency, next_date)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                recurring.id,
+                recurring.account_id,
+                recurring.category,
+                recurring.description,
+                movement_kind_to_db(recurring.kind),
+                recurring.amount.cents(),
+                billing_frequency_to_db(recurring.frequency),
+                recurring.next_date.to_iso8601(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn list_recurring_movements(&self) -> Result<Vec<RecurringMovement>, Self::Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, account_id, category, description, kind, amount_cents, frequency, next_date
+             FROM recurring_movements ORDER BY next_date ASC, id ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, String>(7)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (id, account_id, category, description, kind, cents, frequency, next_date) = row?;
+            RecurringMovement::new(
+                id,
+                account_id,
+                category,
+                description,
+                movement_kind_from_db(kind)?,
+                Money::from_cents(cents),
+                billing_frequency_from_db(frequency)?,
+                LocalDate::from_iso8601(&next_date)
+                    .map_err(SqlCipherLedgerError::InvalidStoredData)?,
+            )
+            .map_err(SqlCipherLedgerError::InvalidStoredData)
+        })
+        .collect()
+    }
+
+    fn delete_recurring_movement(&mut self, recurring_id: &str) -> Result<bool, Self::Error> {
+        Ok(self.connection.execute(
+            "DELETE FROM recurring_movements WHERE id = ?1",
+            [recurring_id],
+        )? == 1)
+    }
+
+    fn apply_recurring_atomically(
+        &mut self,
+        movements: Vec<Movement>,
+        advanced: Vec<RecurringMovement>,
+    ) -> Result<(), Self::Error> {
+        let transaction = self.connection.transaction()?;
+        for movement in movements {
+            transaction.execute(
+                "INSERT OR IGNORE INTO accounts(id, label) VALUES (?1, ?1)",
+                [&movement.account_id],
+            )?;
+            transaction.execute("INSERT INTO movements(id, account_id, category, description, kind, amount_cents, occurred_on) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![movement.id, movement.account_id, movement.category, movement.description, movement_kind_to_db(movement.kind), movement.amount.cents(), movement.occurred_on.to_iso8601()])?;
+        }
+        for item in advanced {
+            let changed = transaction.execute(
+                "UPDATE recurring_movements SET next_date = ?2 WHERE id = ?1",
+                params![item.id, item.next_date.to_iso8601()],
+            )?;
+            if changed != 1 {
+                // Sin confirmar la transacción, SQLite revierte los movimientos ya insertados.
                 return Err(rusqlite::Error::StatementChangedRows(changed).into());
             }
         }
@@ -658,6 +775,7 @@ pub struct InMemoryLedger {
     bank_offers: Vec<BankOffer>,
     category_rules: Vec<CategoryRule>,
     reconciliations: Vec<Reconciliation>,
+    recurring: Vec<RecurringMovement>,
 }
 
 impl LedgerRepository for InMemoryLedger {
@@ -698,6 +816,35 @@ impl LedgerRepository for InMemoryLedger {
     fn update_movements_atomically(&mut self, movements: Vec<Movement>) -> Result<(), Self::Error> {
         for item in movements {
             if let Some(existing) = self.movements.iter_mut().find(|e| e.id == item.id) {
+                *existing = item;
+            }
+        }
+        Ok(())
+    }
+
+    fn save_recurring_movement(&mut self, recurring: RecurringMovement) -> Result<(), Self::Error> {
+        self.recurring.push(recurring);
+        Ok(())
+    }
+
+    fn list_recurring_movements(&self) -> Result<Vec<RecurringMovement>, Self::Error> {
+        Ok(self.recurring.clone())
+    }
+
+    fn delete_recurring_movement(&mut self, recurring_id: &str) -> Result<bool, Self::Error> {
+        let before = self.recurring.len();
+        self.recurring.retain(|item| item.id != recurring_id);
+        Ok(self.recurring.len() != before)
+    }
+
+    fn apply_recurring_atomically(
+        &mut self,
+        movements: Vec<Movement>,
+        advanced: Vec<RecurringMovement>,
+    ) -> Result<(), Self::Error> {
+        self.movements.extend(movements);
+        for item in advanced {
+            if let Some(existing) = self.recurring.iter_mut().find(|e| e.id == item.id) {
                 *existing = item;
             }
         }
@@ -1000,6 +1147,24 @@ mod tests {
                 .unwrap(),
             0
         );
+        // La migración 6 (recurrentes) también se aplica a bases antiguas sin tocar sus datos.
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM recurring_movements", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT version FROM schema_migrations WHERE version = 6",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            6
+        );
     }
 
     #[test]
@@ -1150,6 +1315,57 @@ mod tests {
         assert_eq!(list.iter().find(|m| m.id == "a").unwrap().category, "bar");
         assert_eq!(list.iter().find(|m| m.id == "b").unwrap().category, "ocio");
         drop(reopened);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn recurring_movements_persist_and_apply_atomically() {
+        use finanzas_application::recurring::{apply_due, plan_due};
+        use finanzas_domain::{BillingFrequency, RecurringMovement};
+        let path = std::env::temp_dir().join(format!("saldo-rec-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut ledger = SqlCipherLedger::open(&path, "clave-rec-prueba").unwrap();
+        let rec = |id: &str| {
+            RecurringMovement::new(
+                id.into(),
+                "general".into(),
+                "nómina".into(),
+                "Nómina".into(),
+                MovementKind::Income,
+                Money::from_cents(200_000),
+                BillingFrequency::Monthly,
+                LocalDate::new(2026, 10, 31).unwrap(),
+            )
+            .unwrap()
+        };
+        ledger.save_recurring_movement(rec("r1")).unwrap();
+        let today = LocalDate::new(2026, 12, 7).unwrap();
+        let mut n = 0;
+        let plan = plan_due(&ledger.list_recurring_movements().unwrap(), today, || {
+            n += 1;
+            format!("g{n}")
+        });
+        assert_eq!(plan.movements.len(), 2);
+        // Un recurrente inexistente revierte también los movimientos ya insertados.
+        let mut broken = plan.clone();
+        broken.advanced.push(rec("fantasma"));
+        assert!(
+            ledger
+                .apply_recurring_atomically(broken.movements, broken.advanced)
+                .is_err()
+        );
+        assert!(ledger.list_movements().unwrap().is_empty());
+        assert_eq!(apply_due(&mut ledger, plan).unwrap(), 2);
+        drop(ledger);
+        let reopened = SqlCipherLedger::open(&path, "clave-rec-prueba").unwrap();
+        assert_eq!(reopened.list_movements().unwrap().len(), 2);
+        let list = reopened.list_recurring_movements().unwrap();
+        assert_eq!(list[0].next_date, LocalDate::new(2026, 12, 31).unwrap());
+        drop(reopened);
+        let mut again = SqlCipherLedger::open(&path, "clave-rec-prueba").unwrap();
+        assert!(again.delete_recurring_movement("r1").unwrap());
+        assert!(again.list_recurring_movements().unwrap().is_empty());
+        drop(again);
         let _ = std::fs::remove_file(path);
     }
 }

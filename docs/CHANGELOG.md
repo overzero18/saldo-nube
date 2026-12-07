@@ -4,6 +4,18 @@ Este archivo se actualiza en cada cambio funcional, técnico o de seguridad.
 
 ## Sin publicar
 
+### Añadido — 2026-12-07 (movimientos recurrentes)
+
+- Botón «Recurrentes» en Suscripciones: guarda ingresos o gastos que se repiten (nómina, alquiler, seguro…) con frecuencia mensual o anual. No se registran solos ni hay procesos en segundo plano: al abrir la ventana se muestran los vencidos hasta hoy y solo se crean los movimientos al pulsar «Registrar vencidos». Se pueden eliminar por número; los movimientos ya registrados se conservan.
+- La previsión a 6 meses incluye ahora los recurrentes: los ingresos suman y los gastos restan, mezclados por fecha con las suscripciones. Sigue etiquetada como estimación.
+- Migración SQLCipher 6: tabla `recurring_movements`. Las bases existentes la reciben al desbloquearse sin modificar sus datos.
+
+### Técnico — 2026-12-07 (movimientos recurrentes)
+
+- Nuevo tipo `RecurringMovement` en el dominio, módulo `recurring` en la aplicación (`plan_due`, `apply_due`, `forecast_scheduled`) y cuatro métodos nuevos en `LedgerRepository` (`save_recurring_movement`, `list_recurring_movements`, `delete_recurring_movement`, `apply_recurring_atomically`). Sin dependencias nuevas.
+- Un recurrente atrasado se registra como máximo 120 repeticiones por pasada y se avisa si quedan más. Las repeticiones se calculan desde la fecha original, así que el día 31 vuelve a 31 tras febrero dentro de una pasada; entre pasadas la fecha guardada puede quedar en el 28/29 (limitación conocida).
+- 61 pruebas en el workspace (antes 55). `clippy` y `cargo fmt` sin avisos.
+
 ### Añadido — 2026-12-07 (tercera tanda)
 
 - Botón «Categorizar» en Movimientos: aplica las reglas de categorización activas a los movimientos que están en «sin categoría». Muestra una vista previa (cuántos hay, cuántos tienen regla aplicable y el cambio de cada uno, hasta 40 líneas) y solo guarda al confirmar. Nunca modifica una categoría escrita por la persona usuaria y, si ninguna regla coincide, no cambia nada.

@@ -373,6 +373,52 @@ impl Subscription {
     }
 }
 
+/// Movimiento que se repite (nómina, alquiler, recibo no domiciliado…). No se
+/// registra por sí solo: la persona usuaria revisa y confirma los vencidos.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringMovement {
+    pub id: String,
+    pub account_id: String,
+    pub category: String,
+    pub description: String,
+    pub kind: MovementKind,
+    pub amount: Money,
+    pub frequency: BillingFrequency,
+    pub next_date: LocalDate,
+}
+
+impl RecurringMovement {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: String,
+        account_id: String,
+        category: String,
+        description: String,
+        kind: MovementKind,
+        amount: Money,
+        frequency: BillingFrequency,
+        next_date: LocalDate,
+    ) -> Result<Self, DomainError> {
+        validate_text("id", &id)?;
+        validate_text("cuenta", &account_id)?;
+        validate_text("categoría", &category)?;
+        validate_text("descripción", &description)?;
+        if !amount.is_positive() {
+            return Err(DomainError::InvalidAmount);
+        }
+        Ok(Self {
+            id,
+            account_id,
+            category,
+            description,
+            kind,
+            amount,
+            frequency,
+            next_date,
+        })
+    }
+}
+
 /// Resumen reproducible de ingresos, gastos y resultado neto.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BudgetSummary {

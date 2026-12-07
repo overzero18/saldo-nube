@@ -1,11 +1,12 @@
 //! Casos de uso. Esta capa depende del dominio, nunca de la interfaz gráfica.
 
 pub mod insights;
+pub mod recurring;
 pub mod statements;
 
 use finanzas_domain::{
     BankOffer, BudgetSummary, CategoryBudget, CategoryRule, LocalDate, Money, Movement,
-    MovementKind, PortfolioHolding, Reconciliation, SavingsGoal, Subscription,
+    MovementKind, PortfolioHolding, Reconciliation, RecurringMovement, SavingsGoal, Subscription,
 };
 
 pub trait LedgerRepository {
@@ -19,6 +20,16 @@ pub trait LedgerRepository {
     /// Actualiza varios movimientos existentes en una sola transacción: o se aplican todos o ninguno.
     fn update_movements_atomically(&mut self, movements: Vec<Movement>) -> Result<(), Self::Error>;
     fn save_subscription(&mut self, subscription: Subscription) -> Result<(), Self::Error>;
+    fn save_recurring_movement(&mut self, recurring: RecurringMovement) -> Result<(), Self::Error>;
+    fn list_recurring_movements(&self) -> Result<Vec<RecurringMovement>, Self::Error>;
+    fn delete_recurring_movement(&mut self, recurring_id: &str) -> Result<bool, Self::Error>;
+    /// Guarda los movimientos generados y adelanta la próxima fecha de cada
+    /// recurrente en una sola transacción: o se aplica todo o nada.
+    fn apply_recurring_atomically(
+        &mut self,
+        movements: Vec<Movement>,
+        advanced: Vec<RecurringMovement>,
+    ) -> Result<(), Self::Error>;
     fn list_subscriptions(&self) -> Result<Vec<Subscription>, Self::Error>;
     fn save_category_budget(&mut self, budget: CategoryBudget) -> Result<(), Self::Error>;
     fn list_category_budgets(&self) -> Result<Vec<CategoryBudget>, Self::Error>;

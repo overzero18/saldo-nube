@@ -31,6 +31,7 @@ La carpeta se crea únicamente después de validar una contraseña no vacía y, 
 - `category_budgets`: categoría, límite en céntimos y mes local de aplicación.
 - `savings_goals`: nombre, cantidad objetivo y cantidad ahorrada, ambas en céntimos.
 - `portfolio_holdings`: posiciones de cartera anotadas manualmente, con importe invertido, valor manual y fecha de revisión.
+- `recurring_movements` (migración 6): movimientos que se repiten (nómina, alquiler…), con importe en céntimos, tipo, categoría, frecuencia mensual o anual y próxima fecha. No se registran solos: la persona usuaria revisa y confirma los vencidos, y al confirmar se crean los movimientos y se adelanta la fecha en una sola transacción.
 - `bank_offers`: comparativas transparentes introducidas por la persona usuaria, con comisión, condiciones, URL oficial HTTPS y fecha de consulta.
 
 Las migraciones 2 y 3 crean estas tablas de forma transaccional y quedan registradas. Las bases existentes reciben las migraciones al desbloquearse, sin modificar sus movimientos ni suscripciones.
@@ -42,7 +43,8 @@ Las migraciones 2 y 3 crean estas tablas de forma transaccional y quedan registr
 3. Se confirmó que una clave diferente no permite leer el contenido.
 4. La migración 1 se aplica dentro de una transacción y se registra una única vez.
 5. Una prueba crea una copia SQLCipher, la abre con la contraseña y comprueba que contiene el movimiento original.
-6. Una prueba simula una base existente en migración 2, aplica la migración 3 y confirma que conserva su movimiento anterior.
+6. Una prueba simula una base existente en migración 2, aplica las migraciones siguientes (incluida la 6) y confirma que conserva su movimiento anterior y que la tabla de recurrentes queda vacía.
+7. Una prueba confirma que registrar vencidos es atómico: si un recurrente no existe, no se inserta ningún movimiento, y que todo persiste al reabrir la base cifrada.
 
 ## Copias cifradas
 

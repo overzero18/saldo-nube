@@ -342,6 +342,15 @@ export component AppWindow inherits Window {
     in-out property <string> csv-path-input: "";
     in-out property <string> csv-preview-text: "";
     in-out property <string> csv-status: "";
+    in-out property <bool> recurring-open: false;
+    in-out property <string> recurring-description-input: "";
+    in-out property <string> recurring-amount-input: "";
+    in-out property <string> recurring-category-input: "";
+    in-out property <string> recurring-date-input: "2027-01-01";
+    in-out property <string> recurring-delete-input: "";
+    in-out property <string> recurring-list-text: "";
+    in-out property <string> recurring-due-text: "";
+    in-out property <string> recurring-status: "";
     in-out property <bool> recategorize-open: false;
     in-out property <string> recategorize-text: "";
     in-out property <string> recategorize-status: "";
@@ -461,6 +470,10 @@ export component AppWindow inherits Window {
     callback save-movement(int, string, string, string, string, string);
     callback preview-csv(string);
     callback confirm-csv-import();
+    callback save-recurring(int, int, string, string, string, string);
+    callback preview-recurring-due();
+    callback confirm-recurring-due();
+    callback delete-recurring(string);
     callback preview-recategorize();
     callback confirm-recategorize();
     callback filter-movements(string, string, string, string, string, string);
@@ -556,6 +569,7 @@ export component AppWindow inherits Window {
                 if active-section == 1 : ActionButton { label: "Importar"; clicked => { if (root.require-unlocked(true)) { root.csv-import-open = true; root.csv-status = ""; } } }
                 if active-section == 1 : ActionButton { label: "Categorizar"; clicked => { if (root.require-unlocked(true)) { root.recategorize-open = true; root.recategorize-text = ""; root.recategorize-status = ""; root.preview-recategorize(); } } }
                 if active-section == 1 : ActionButton { label: "Exportar CSV"; clicked => { if (root.require-unlocked(true)) { root.export-open = true; root.export-status = ""; } } }
+                if active-section == 2 : ActionButton { label: "Recurrentes"; min-width: 120px; clicked => { if (root.require-unlocked(true)) { root.recurring-open = true; root.recurring-status = ""; root.recurring-due-text = ""; root.preview-recurring-due(); } } }
                 if active-section == 2 : ActionButton { label: "+ Suscripción"; primary: true; min-width: 140px; clicked => { if (root.require-unlocked(true)) { root.subscription-form-open = true; root.subscription-status = ""; } } }
                 if active-section == 3 : ActionButton { label: "+ Presupuesto u objetivo"; primary: true; min-width: 190px; clicked => { if (root.require-unlocked(true)) { root.planning-open = true; root.planning-status = ""; } } }
                 if active-section == 4 || active-section == 5 : ActionButton { label: "+ Anotar"; primary: true; clicked => { if (root.require-unlocked(true)) { root.portfolio-open = true; root.holding-status = ""; } } }
@@ -1084,6 +1098,43 @@ export component AppWindow inherits Window {
         }
         Text { text: csv-status; color: Theme.warn; font-size: 13px; visible: !csv-status.is-empty; wrap: word-wrap; }
         Text { text: csv-preview-text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    }
+
+    if recurring-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Movimientos recurrentes";
+        dialog-width: 760px; dialog-height: 640px;
+        close => { root.recurring-open = false; }
+        Text { text: "Nómina, alquiler u otros movimientos que se repiten. No se registran solos: los vencidos se revisan y confirman aquí."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.recurring-description-input; placeholder: "Descripción (ej. Nómina)"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.recurring-amount-input; placeholder: "Importe, ej. 1.250,00"; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            LocalInput { value <=> root.recurring-category-input; placeholder: "Categoría"; horizontal-stretch: 1; }
+            LocalInput { value <=> root.recurring-date-input; placeholder: "Próxima fecha AAAA-MM-DD"; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            ActionButton { label: "Ingreso mensual"; primary: true; min-width: 130px; clicked => { root.save-recurring(1, 0, recurring-description-input, recurring-amount-input, recurring-category-input, recurring-date-input); } }
+            ActionButton { label: "Ingreso anual"; min-width: 120px; clicked => { root.save-recurring(1, 1, recurring-description-input, recurring-amount-input, recurring-category-input, recurring-date-input); } }
+            ActionButton { label: "Gasto mensual"; min-width: 120px; clicked => { root.save-recurring(0, 0, recurring-description-input, recurring-amount-input, recurring-category-input, recurring-date-input); } }
+            ActionButton { label: "Gasto anual"; min-width: 110px; clicked => { root.save-recurring(0, 1, recurring-description-input, recurring-amount-input, recurring-category-input, recurring-date-input); } }
+        }
+        Text { text: recurring-status; color: Theme.warn; font-size: 13px; visible: !recurring-status.is-empty; wrap: word-wrap; }
+        Text { text: recurring-list-text; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            LocalInput { value <=> root.recurring-delete-input; placeholder: "Nº a eliminar"; min-width: 130px; }
+            ActionButton { label: "Eliminar"; min-width: 90px; clicked => { root.delete-recurring(recurring-delete-input); } }
+            ActionButton { label: "Registrar vencidos"; accent: Theme.income; min-width: 160px; clicked => { root.confirm-recurring-due(); } }
+            ActionButton { label: "Cerrar"; clicked => { root.recurring-open = false; } }
+        }
+        Text { text: recurring-due-text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
 
     if recategorize-open : Modal {

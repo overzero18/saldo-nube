@@ -22,7 +22,7 @@ Personas que quieren controlar gastos, ingresos y planificación financiera sin 
 | Área | Resultado esperado |
 | --- | --- |
 | Movimientos | Alta, edición, división en categorías, categorización en bloque con reglas, borrado confirmado, filtros, búsqueda, conciliación, importación de CSV, QIF y OFX y exportación CSV local. |
-| Planificación | Suscripciones, presupuestos por categoría, objetivos y reglas de categorización locales. |
+| Planificación | Suscripciones, movimientos recurrentes con confirmación de vencidos, presupuestos por categoría, objetivos y reglas de categorización locales. |
 | Datos | SQLCipher, migraciones transaccionales, reapertura y copias cifradas explícitas. |
 | Interfaz | Escritorio Slint con temas claro y oscuro, contraste suficiente y ventanas sin contenido sensible antes del desbloqueo. |
 | Análisis | Resúmenes reproducibles desde los datos introducidos; no son asesoramiento financiero. |

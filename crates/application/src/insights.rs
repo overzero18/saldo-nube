@@ -554,6 +554,27 @@ mod tests {
         fn update_movement(&mut self, _: Movement) -> Result<bool, Self::Error> {
             Ok(false)
         }
+        fn save_recurring_movement(
+            &mut self,
+            _: finanzas_domain::RecurringMovement,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn list_recurring_movements(
+            &self,
+        ) -> Result<Vec<finanzas_domain::RecurringMovement>, Self::Error> {
+            Ok(vec![])
+        }
+        fn delete_recurring_movement(&mut self, _: &str) -> Result<bool, Self::Error> {
+            Ok(false)
+        }
+        fn apply_recurring_atomically(
+            &mut self,
+            _: Vec<Movement>,
+            _: Vec<finanzas_domain::RecurringMovement>,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
         fn save_subscription(&mut self, _: Subscription) -> Result<(), Self::Error> {
             Ok(())
         }

@@ -1,9 +1,9 @@
 //! Punto de entrada de escritorio. No abre red ni persiste datos sin desbloqueo explícito.
 use finanzas_application::insights::{
-    SplitError, apply_recategorization, forecast_subscriptions, month_expenses_by_category,
-    month_summary, monthly_series, percent_change, plan_recategorization, shift_month,
-    split_movement,
+    SplitError, apply_recategorization, month_expenses_by_category, month_summary, monthly_series,
+    percent_change, plan_recategorization, shift_month, split_movement,
 };
+use finanzas_application::recurring::{DuePlan, apply_due, forecast_scheduled, plan_due};
 use finanzas_application::statements::{preview_ofx, preview_qif};
 use finanzas_application::{
     CsvPreview, LedgerRepository, beneficiaries, calculate_current_summary,
@@ -14,7 +14,7 @@ use finanzas_application::{
 };
 use finanzas_domain::{
     BankOffer, BillingFrequency, CategoryBudget, CategoryRule, LocalDate, Money, Movement,
-    MovementKind, PortfolioHolding, Reconciliation, SavingsGoal, Subscription,
+    MovementKind, PortfolioHolding, Reconciliation, RecurringMovement, SavingsGoal, Subscription,
 };
 use finanzas_infrastructure::{SqlCipherLedger, SqlCipherLedgerError};
 use slint::{ModelRc, VecModel};
@@ -348,6 +348,159 @@ pub fn build_window() -> Result<AppWindow, slint::PlatformError> {
         }
         refresh_dashboard(&w, active);
         w.set_csv_status(format!("Importados {count} movimientos locales").into());
+    });
+    let recurring_plan = Rc::new(RefCell::new(DuePlan::default()));
+    let recurring_save_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_save_recurring(
+        move |kind, frequency, description, amount, category, date| {
+            let Some(w) = weak.upgrade() else { return };
+            let mut active = recurring_save_ledger.borrow_mut();
+            let Some(active) = active.as_mut() else {
+                w.set_recurring_status("Desbloquea primero tu espacio local".into());
+                return;
+            };
+            let built = parse_amount(&amount).and_then(|amount| {
+                RecurringMovement::new(
+                    recurring_id(),
+                    "general".into(),
+                    category.trim().into(),
+                    description.trim().into(),
+                    if kind == 1 {
+                        MovementKind::Income
+                    } else {
+                        MovementKind::Expense
+                    },
+                    amount,
+                    if frequency == 1 {
+                        BillingFrequency::Yearly
+                    } else {
+                        BillingFrequency::Monthly
+                    },
+                    parse_date(&date)?,
+                )
+                .map_err(|_| "Completa descripción, categoría e importe".to_string())
+            });
+            match built {
+                Ok(item) => match active.save_recurring_movement(item) {
+                    Ok(()) => {
+                        w.set_recurring_description_input("".into());
+                        w.set_recurring_amount_input("".into());
+                        w.set_recurring_status("Recurrente guardado".into());
+                        refresh_dashboard(&w, active);
+                        refresh_recurring(&w, active);
+                    }
+                    Err(_) => w.set_recurring_status("No se pudo guardar el recurrente".into()),
+                },
+                Err(message) => w.set_recurring_status(message.into()),
+            }
+        },
+    );
+    let recurring_delete_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_delete_recurring(move |number| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut active = recurring_delete_ledger.borrow_mut();
+        let Some(active) = active.as_mut() else {
+            w.set_recurring_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let list = active.list_recurring_movements().unwrap_or_default();
+        let Some(item) = number
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|index| list.get(index))
+        else {
+            w.set_recurring_status("Indica el número de un recurrente de la lista".into());
+            return;
+        };
+        match active.delete_recurring_movement(&item.id) {
+            Ok(true) => {
+                w.set_recurring_delete_input("".into());
+                w.set_recurring_status(
+                    "Recurrente eliminado; los movimientos ya registrados se conservan".into(),
+                );
+                refresh_dashboard(&w, active);
+                refresh_recurring(&w, active);
+            }
+            _ => w.set_recurring_status("No se pudo eliminar el recurrente".into()),
+        }
+    });
+    let recurring_preview_ledger = Rc::clone(&ledger);
+    let recurring_preview_state = Rc::clone(&recurring_plan);
+    let weak = window.as_weak();
+    window.on_preview_recurring_due(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let active = recurring_preview_ledger.borrow();
+        let Some(active) = active.as_ref() else {
+            w.set_recurring_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        refresh_recurring(&w, active);
+        let list = active.list_recurring_movements().unwrap_or_default();
+        let today = parse_date(&today_iso())
+            .unwrap_or_else(|_| LocalDate::new(2026, 1, 1).expect("fecha válida"));
+        let plan = plan_due(&list, today, movement_id_sequence());
+        let lines = plan
+            .movements
+            .iter()
+            .take(40)
+            .map(|item| {
+                format!(
+                    "• {} · {} · {}",
+                    item.occurred_on.to_iso8601(),
+                    item.description,
+                    money(item.amount)
+                )
+            })
+            .collect::<Vec<_>>();
+        let more = plan.movements.len().saturating_sub(lines.len());
+        let mut text = if plan.movements.is_empty() {
+            "No hay movimientos vencidos.".to_string()
+        } else {
+            format!(
+                "Vencidos a registrar: {}\n{}",
+                plan.movements.len(),
+                lines.join("\n")
+            )
+        };
+        if more > 0 {
+            text.push_str(&format!("\n… y {more} más"));
+        }
+        if plan.truncated > 0 {
+            text.push_str(
+                "\nHay recurrentes con muchas repeticiones atrasadas: se registrarán por tandas.",
+            );
+        }
+        w.set_recurring_due_text(text.into());
+        *recurring_preview_state.borrow_mut() = plan;
+    });
+    let recurring_confirm_ledger = Rc::clone(&ledger);
+    let recurring_confirm_state = Rc::clone(&recurring_plan);
+    let weak = window.as_weak();
+    window.on_confirm_recurring_due(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let mut active = recurring_confirm_ledger.borrow_mut();
+        let Some(active) = active.as_mut() else {
+            w.set_recurring_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let plan = std::mem::take(&mut *recurring_confirm_state.borrow_mut());
+        if plan.movements.is_empty() {
+            w.set_recurring_status("No hay vencidos que registrar".into());
+            return;
+        }
+        match apply_due(active, plan) {
+            Ok(count) => {
+                refresh_dashboard(&w, active);
+                refresh_recurring(&w, active);
+                w.set_recurring_due_text("".into());
+                w.set_recurring_status(format!("Registrados {count} movimientos").into());
+            }
+            Err(_) => w.set_recurring_status("No se pudo guardar; no se cambió nada".into()),
+        }
     });
     let recat_plan = Rc::new(RefCell::new(Vec::<Movement>::new()));
     let recat_preview_ledger = Rc::clone(&ledger);
@@ -1077,14 +1230,24 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             .and_then(Result::ok)
             .and_then(|summary| summary.balance())
             .unwrap_or(Money::ZERO);
-        let forecast = forecast_subscriptions(&subscriptions, today, horizon, balance);
+        let recurring = ledger.list_recurring_movements().unwrap_or_default();
+        let forecast = forecast_scheduled(&subscriptions, &recurring, today, horizon, balance);
         window.set_forecast_rows(ModelRc::new(VecModel::from(
             forecast
                 .iter()
                 .map(|item| ForecastRow {
                     date: item.date.to_iso8601().into(),
                     name: item.name.clone().into(),
-                    amount: money(item.amount).into(),
+                    amount: format!(
+                        "{}{}",
+                        if item.kind == MovementKind::Income {
+                            "+"
+                        } else {
+                            "−"
+                        },
+                        money(item.amount)
+                    )
+                    .into(),
                     balance: money(item.balance_after).into(),
                     negative: item.balance_after.cents() < 0,
                 })
@@ -1092,7 +1255,7 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
         )));
         window.set_forecast_note(
             format!(
-                "Estimación: parte del saldo acumulado actual ({}) y solo descuenta las suscripciones guardadas hasta {}. No prevé ingresos ni otros gastos.",
+                "Estimación: parte del saldo acumulado actual ({}) y aplica solo las suscripciones y los recurrentes guardados hasta {}. No prevé otros ingresos ni gastos.",
                 money(balance),
                 horizon.to_iso8601()
             )
@@ -1280,6 +1443,58 @@ fn movement_id() -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     format!("m-{nanos}")
+}
+
+fn recurring_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    format!("r-{nanos}")
+}
+
+/// Generador de ids únicos dentro de una pasada (nanosegundos + contador).
+fn movement_id_sequence() -> impl FnMut() -> String {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let mut counter = 0u64;
+    move || {
+        counter += 1;
+        format!("m-{base}-{counter}")
+    }
+}
+
+fn refresh_recurring(window: &AppWindow, ledger: &SqlCipherLedger) {
+    let list = ledger.list_recurring_movements().unwrap_or_default();
+    let text = if list.is_empty() {
+        "No hay recurrentes guardados.".to_string()
+    } else {
+        list.iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let frequency = match item.frequency {
+                    BillingFrequency::Monthly => "mensual",
+                    BillingFrequency::Yearly => "anual",
+                };
+                let sign = match item.kind {
+                    MovementKind::Income => "+",
+                    MovementKind::Expense => "−",
+                };
+                format!(
+                    "{}. {} · {} · {}{} · {} · próxima {}",
+                    index + 1,
+                    item.description,
+                    item.category,
+                    sign,
+                    money(item.amount),
+                    frequency,
+                    item.next_date.to_iso8601()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    window.set_recurring_list_text(text.into());
 }
 
 fn subscription_id() -> String {
