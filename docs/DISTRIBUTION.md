@@ -50,3 +50,7 @@ El script ejecuta pruebas, genera el binario, abre la aplicación y comprueba co
 3. Incluir licencia completa elegida por el mantenedor y política `SECURITY.md` de divulgación.
 4. Revisar dependencias y confirmar que no incorporan telemetría, conexión bancaria ni red.
 5. Mantener el umbral de calidad y seguridad alcanzado antes de publicar nuevas versiones o releases.
+
+## Verificación de la release de Ubuntu del 2026-12-07
+
+Compilada con `cargo build --release -p finanzas-desktop` sobre el commit `0bf2a43`: ejecutable de unos 39 MiB, SHA-256 `42157835cead35303a19d7fff80c4c71698d16303b3d1bea0d0b34573194910a` (depende de cada compilación). Se abrió unos segundos con un directorio de datos temporal y `ss` no mostró ningún listener ni conexión TCP/UDP del proceso; solo cuatro sockets Unix locales (conexión con la pantalla). Sigue pendiente repetir la comprobación en Windows 11.
