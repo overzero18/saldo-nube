@@ -116,7 +116,7 @@ fn split_numeric_date(text: &str) -> Option<(u32, u32, u32, bool)> {
     // Devuelve (a, b, c, apóstrofo): a/b/c separados por / . - o ' con año al final o al principio.
     let apostrophe = text.contains('\'');
     let parts = text
-        .split(|c: char| matches!(c, '/' | '.' | '-' | '\''))
+        .split(['/', '.', '-', '\''])
         .map(|part| part.trim().parse::<u32>())
         .collect::<Result<Vec<_>, _>>()
         .ok()?;

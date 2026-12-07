@@ -342,6 +342,9 @@ export component AppWindow inherits Window {
     in-out property <string> csv-path-input: "";
     in-out property <string> csv-preview-text: "";
     in-out property <string> csv-status: "";
+    in-out property <bool> recategorize-open: false;
+    in-out property <string> recategorize-text: "";
+    in-out property <string> recategorize-status: "";
     in-out property <bool> unlock-open: true;
     in-out property <bool> is-unlocked: false;
     in-out property <string> unlock-input: "";
@@ -458,6 +461,8 @@ export component AppWindow inherits Window {
     callback save-movement(int, string, string, string, string, string);
     callback preview-csv(string);
     callback confirm-csv-import();
+    callback preview-recategorize();
+    callback confirm-recategorize();
     callback filter-movements(string, string, string, string, string, string);
     callback export-csv(string);
     callback delete-movement(string);
@@ -549,6 +554,7 @@ export component AppWindow inherits Window {
                     if active-section == 1 : Text { text: root.period-label; color: Theme.muted; font-size: 14px; }
                 }
                 if active-section == 1 : ActionButton { label: "Importar"; clicked => { if (root.require-unlocked(true)) { root.csv-import-open = true; root.csv-status = ""; } } }
+                if active-section == 1 : ActionButton { label: "Categorizar"; clicked => { if (root.require-unlocked(true)) { root.recategorize-open = true; root.recategorize-text = ""; root.recategorize-status = ""; root.preview-recategorize(); } } }
                 if active-section == 1 : ActionButton { label: "Exportar CSV"; clicked => { if (root.require-unlocked(true)) { root.export-open = true; root.export-status = ""; } } }
                 if active-section == 2 : ActionButton { label: "+ Suscripción"; primary: true; min-width: 140px; clicked => { if (root.require-unlocked(true)) { root.subscription-form-open = true; root.subscription-status = ""; } } }
                 if active-section == 3 : ActionButton { label: "+ Presupuesto u objetivo"; primary: true; min-width: 190px; clicked => { if (root.require-unlocked(true)) { root.planning-open = true; root.planning-status = ""; } } }
@@ -1078,6 +1084,23 @@ export component AppWindow inherits Window {
         }
         Text { text: csv-status; color: Theme.warn; font-size: 13px; visible: !csv-status.is-empty; wrap: word-wrap; }
         Text { text: csv-preview-text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    }
+
+    if recategorize-open : Modal {
+        x: 0; y: 0; width: root.width; height: root.height;
+        title: "Categorizar «sin categoría»";
+        dialog-width: 680px; dialog-height: 520px;
+        close => { root.recategorize-open = false; }
+        Text { text: "Aplica tus reglas activas a los movimientos «sin categoría». No cambia las categorías que escribiste tú."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            ActionButton { label: "Actualizar vista previa"; primary: true; min-width: 180px; clicked => { root.preview-recategorize(); } }
+            ActionButton { label: "Confirmar cambios"; accent: Theme.income; min-width: 160px; clicked => { root.confirm-recategorize(); } }
+            ActionButton { label: "Cerrar"; clicked => { root.recategorize-open = false; } }
+        }
+        Text { text: recategorize-status; color: Theme.warn; font-size: 13px; visible: !recategorize-status.is-empty; wrap: word-wrap; }
+        Text { text: recategorize-text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
     }
 
     if export-open : Modal {

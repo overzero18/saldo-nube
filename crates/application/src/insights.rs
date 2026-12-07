@@ -1,12 +1,16 @@
 //! Análisis derivados de los movimientos: resumen mensual, evolución, previsión
-//! de pagos y división de un movimiento. No guarda nada por su cuenta salvo en
-//! `split_movement`, que usa las operaciones del repositorio.
+//! de pagos, división de un movimiento y recategorización en bloque. No guarda nada
+//! por su cuenta salvo en `split_movement` y `apply_recategorization`, que usan las
+//! operaciones del repositorio.
 
 use std::collections::BTreeMap;
 
-use finanzas_domain::{BillingFrequency, LocalDate, Money, Movement, MovementKind, Subscription};
+use finanzas_domain::{
+    BillingFrequency, CategoryRule, LocalDate, Money, Movement, MovementKind, Subscription,
+};
 
-use crate::LedgerRepository;
+use crate::statements::DEFAULT_CATEGORY;
+use crate::{LedgerRepository, suggest_category};
 
 /// Ingresos y gastos de un mes natural.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -234,6 +238,40 @@ pub fn split_movement<R: LedgerRepository>(
     repository
         .delete_movement(movement_id)
         .map_err(SplitError::Storage)?;
+    Ok(count)
+}
+
+/// Movimientos «sin categoría» a los que una regla activa asigna categoría.
+/// Devuelve copias ya recategorizadas; no guarda nada y nunca toca una categoría
+/// escrita por la persona usuaria.
+pub fn plan_recategorization(movements: &[Movement], rules: &[CategoryRule]) -> Vec<Movement> {
+    movements
+        .iter()
+        .filter(|movement| {
+            movement
+                .category
+                .trim()
+                .eq_ignore_ascii_case(DEFAULT_CATEGORY)
+        })
+        .filter_map(|movement| {
+            suggest_category(rules, &movement.description).map(|category| Movement {
+                category,
+                ..movement.clone()
+            })
+        })
+        .collect()
+}
+
+/// Guarda de una vez las categorías propuestas por `plan_recategorization`.
+/// Devuelve cuántos movimientos cambió; si falla alguno no se modifica ninguno.
+pub fn apply_recategorization<R: LedgerRepository>(
+    repository: &mut R,
+    changes: Vec<Movement>,
+) -> Result<usize, R::Error> {
+    let count = changes.len();
+    if count > 0 {
+        repository.update_movements_atomically(changes)?;
+    }
     Ok(count)
 }
 
@@ -483,6 +521,27 @@ mod tests {
             self.movements.borrow_mut().extend(movements);
             Ok(())
         }
+        fn update_movements_atomically(
+            &mut self,
+            movements: Vec<Movement>,
+        ) -> Result<(), Self::Error> {
+            if self.fail_atomic {
+                return Err("fallo simulado");
+            }
+            let mut list = self.movements.borrow_mut();
+            if movements
+                .iter()
+                .any(|item| !list.iter().any(|existing| existing.id == item.id))
+            {
+                return Err("movimiento inexistente");
+            }
+            for item in movements {
+                if let Some(existing) = list.iter_mut().find(|existing| existing.id == item.id) {
+                    *existing = item;
+                }
+            }
+            Ok(())
+        }
         fn list_movements(&self) -> Result<Vec<Movement>, Self::Error> {
             Ok(self.movements.borrow().clone())
         }
@@ -642,5 +701,82 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, "m1");
         assert!(repo.reconciliations_deleted.borrow().is_empty());
+    }
+
+    fn described(id: &str, description: &str, category: &str) -> Movement {
+        Movement::new(
+            id.into(),
+            "general".into(),
+            category.into(),
+            description.into(),
+            MovementKind::Expense,
+            Money::from_cents(500),
+            date(2026, 12, 1),
+        )
+        .unwrap()
+    }
+
+    fn rule(pattern: &str, category: &str, active: bool) -> CategoryRule {
+        CategoryRule::new(
+            format!("r-{pattern}"),
+            pattern.into(),
+            category.into(),
+            active,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn recategorization_only_touches_uncategorized_movements_with_a_matching_active_rule() {
+        let movements = vec![
+            described("a", "CAFÉ del centro", "sin categoría"),
+            described("b", "Café con amigos", "ocio"),
+            described("c", "Gasolinera", "Sin Categoría"),
+            described("d", "Panadería", "sin categoría"),
+        ];
+        let rules = vec![
+            rule("café", "restauración", true),
+            rule("gasolin", "transporte", true),
+            rule("panadería", "alimentación", false),
+        ];
+        let plan = plan_recategorization(&movements, &rules);
+        assert_eq!(
+            plan.iter()
+                .map(|m| (m.id.as_str(), m.category.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("a", "restauración"), ("c", "transporte")]
+        );
+        assert_eq!(plan[0].description, movements[0].description);
+        assert!(plan_recategorization(&movements, &[]).is_empty());
+    }
+
+    #[test]
+    fn applying_recategorization_updates_all_or_nothing() {
+        let mut repo = Memory::default();
+        repo.movements.borrow_mut().extend([
+            described("a", "café", "sin categoría"),
+            described("b", "café", "ocio"),
+        ]);
+        let plan = plan_recategorization(
+            &repo.list_movements().unwrap(),
+            &[rule("café", "bar", true)],
+        );
+        assert_eq!(apply_recategorization(&mut repo, plan), Ok(1));
+        let list = repo.list_movements().unwrap();
+        assert_eq!(
+            (list[0].category.as_str(), list[1].category.as_str()),
+            ("bar", "ocio")
+        );
+        assert_eq!(apply_recategorization(&mut repo, Vec::new()), Ok(0));
+
+        let missing = vec![
+            described("a", "café", "otra"),
+            described("zz", "café", "otra"),
+        ];
+        assert_eq!(
+            apply_recategorization(&mut repo, missing),
+            Err("movimiento inexistente")
+        );
+        assert_eq!(repo.list_movements().unwrap()[0].category, "bar");
     }
 }

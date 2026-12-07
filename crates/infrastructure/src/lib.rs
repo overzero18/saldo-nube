@@ -323,6 +323,26 @@ impl LedgerRepository for SqlCipherLedger {
         )? == 1)
     }
 
+    fn update_movements_atomically(&mut self, movements: Vec<Movement>) -> Result<(), Self::Error> {
+        let transaction = self.connection.transaction()?;
+        for movement in movements {
+            transaction.execute(
+                "INSERT OR IGNORE INTO accounts(id, label) VALUES (?1, ?1)",
+                [&movement.account_id],
+            )?;
+            let changed = transaction.execute(
+                "UPDATE movements SET account_id = ?2, category = ?3, description = ?4, kind = ?5, amount_cents = ?6, occurred_on = ?7 WHERE id = ?1",
+                params![movement.id, movement.account_id, movement.category, movement.description, movement_kind_to_db(movement.kind), movement.amount.cents(), movement.occurred_on.to_iso8601()],
+            )?;
+            if changed != 1 {
+                // Al soltar la transacción sin confirmar, SQLite revierte todo.
+                return Err(rusqlite::Error::StatementChangedRows(changed).into());
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     fn save_subscription(&mut self, subscription: Subscription) -> Result<(), Self::Error> {
         self.connection.execute(
             "INSERT OR IGNORE INTO accounts(id, label) VALUES (?1, ?1)",
@@ -673,6 +693,15 @@ impl LedgerRepository for InMemoryLedger {
         };
         *existing = movement;
         Ok(true)
+    }
+
+    fn update_movements_atomically(&mut self, movements: Vec<Movement>) -> Result<(), Self::Error> {
+        for item in movements {
+            if let Some(existing) = self.movements.iter_mut().find(|e| e.id == item.id) {
+                *existing = item;
+            }
+        }
+        Ok(())
     }
 
     fn save_subscription(&mut self, subscription: Subscription) -> Result<(), Self::Error> {
@@ -1071,6 +1100,55 @@ mod tests {
             reopened.list_reconciliations().unwrap(),
             vec![Reconciliation::new(first.id, LocalDate::new(2026, 10, 3).unwrap()).unwrap()]
         );
+        drop(reopened);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn bulk_update_is_atomic_and_persists_encrypted() {
+        use finanzas_application::insights::{apply_recategorization, plan_recategorization};
+        use finanzas_domain::CategoryRule;
+        let path = std::env::temp_dir().join(format!("saldo-bulk-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut ledger = SqlCipherLedger::open(&path, "clave-bulk-prueba").unwrap();
+        let make = |id: &str, description: &str, category: &str| {
+            Movement::new(
+                id.into(),
+                "general".into(),
+                category.into(),
+                description.into(),
+                MovementKind::Expense,
+                Money::from_cents(250),
+                LocalDate::new(2026, 12, 1).unwrap(),
+            )
+            .unwrap()
+        };
+        let a = make("a", "Café centro", "sin categoría");
+        let b = make("b", "Café amigos", "ocio");
+        ledger
+            .save_movements_atomically(vec![a.clone(), b.clone()])
+            .unwrap();
+        let rules = vec![CategoryRule::new("r".into(), "café".into(), "bar".into(), true).unwrap()];
+        let plan = plan_recategorization(&ledger.list_movements().unwrap(), &rules);
+        assert_eq!(plan.len(), 1);
+        // Un id inexistente revierte también el cambio válido anterior.
+        let ghost = make("fantasma", "x", "bar");
+        let mut mixed = plan.clone();
+        mixed.push(ghost);
+        assert!(ledger.update_movements_atomically(mixed).is_err());
+        assert!(
+            ledger
+                .list_movements()
+                .unwrap()
+                .iter()
+                .all(|m| m.category != "bar")
+        );
+        assert_eq!(apply_recategorization(&mut ledger, plan).unwrap(), 1);
+        drop(ledger);
+        let reopened = SqlCipherLedger::open(&path, "clave-bulk-prueba").unwrap();
+        let list = reopened.list_movements().unwrap();
+        assert_eq!(list.iter().find(|m| m.id == "a").unwrap().category, "bar");
+        assert_eq!(list.iter().find(|m| m.id == "b").unwrap().category, "ocio");
         drop(reopened);
         let _ = std::fs::remove_file(path);
     }

@@ -16,6 +16,8 @@ pub trait LedgerRepository {
     fn list_movements(&self) -> Result<Vec<Movement>, Self::Error>;
     fn delete_movement(&mut self, movement_id: &str) -> Result<bool, Self::Error>;
     fn update_movement(&mut self, movement: Movement) -> Result<bool, Self::Error>;
+    /// Actualiza varios movimientos existentes en una sola transacción: o se aplican todos o ninguno.
+    fn update_movements_atomically(&mut self, movements: Vec<Movement>) -> Result<(), Self::Error>;
     fn save_subscription(&mut self, subscription: Subscription) -> Result<(), Self::Error>;
     fn list_subscriptions(&self) -> Result<Vec<Subscription>, Self::Error>;
     fn save_category_budget(&mut self, budget: CategoryBudget) -> Result<(), Self::Error>;

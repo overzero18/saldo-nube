@@ -4,6 +4,16 @@ Este archivo se actualiza en cada cambio funcional, técnico o de seguridad.
 
 ## Sin publicar
 
+### Añadido — 2026-12-07 (tercera tanda)
+
+- Botón «Categorizar» en Movimientos: aplica las reglas de categorización activas a los movimientos que están en «sin categoría». Muestra una vista previa (cuántos hay, cuántos tienen regla aplicable y el cambio de cada uno, hasta 40 líneas) y solo guarda al confirmar. Nunca modifica una categoría escrita por la persona usuaria y, si ninguna regla coincide, no cambia nada.
+- Nuevo contrato `update_movements_atomically` en `LedgerRepository`: actualiza varios movimientos en una sola transacción SQLCipher y revierte todos si alguno no existe. No cambia el esquema ni las migraciones.
+
+### Técnico — 2026-12-07 (tercera tanda)
+
+- `plan_recategorization` y `apply_recategorization` en `application::insights`, con 3 pruebas nuevas (55 en el workspace): selección solo de «sin categoría» con regla activa, todo-o-nada con un id inexistente y persistencia tras reabrir la base cifrada.
+- Se corrigen dos avisos de `clippy` (colapso de `if` y `is_multiple_of`) y uno de patrón de caracteres. `cargo clippy --workspace --all-targets -- -D warnings` queda sin avisos con el paquete extraído en `~/.local/opt/clippy-1.93`.
+
 ### Añadido — 2026-12-07 (segunda tanda de mejoras)
 
 - Resumen por mes con selector (◀ ▶ y «Hoy»): ingresos, gastos y balance del mes elegido, con variación frente al mes anterior solo cuando existe una base real (si el mes anterior no tiene importe se indica «sin datos»). El saldo acumulado se mantiene como indicador aparte y las barras por categoría pasan a ser del mes.

@@ -1,7 +1,8 @@
 //! Punto de entrada de escritorio. No abre red ni persiste datos sin desbloqueo explícito.
 use finanzas_application::insights::{
-    SplitError, forecast_subscriptions, month_expenses_by_category, month_summary, monthly_series,
-    percent_change, shift_month, split_movement,
+    SplitError, apply_recategorization, forecast_subscriptions, month_expenses_by_category,
+    month_summary, monthly_series, percent_change, plan_recategorization, shift_month,
+    split_movement,
 };
 use finanzas_application::statements::{preview_ofx, preview_qif};
 use finanzas_application::{
@@ -347,6 +348,73 @@ pub fn build_window() -> Result<AppWindow, slint::PlatformError> {
         }
         refresh_dashboard(&w, active);
         w.set_csv_status(format!("Importados {count} movimientos locales").into());
+    });
+    let recat_plan = Rc::new(RefCell::new(Vec::<Movement>::new()));
+    let recat_preview_ledger = Rc::clone(&ledger);
+    let recat_preview_state = Rc::clone(&recat_plan);
+    let weak = window.as_weak();
+    window.on_preview_recategorize(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let active = recat_preview_ledger.borrow();
+        let Some(active) = active.as_ref() else {
+            w.set_recategorize_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let movements = active.list_movements().unwrap_or_default();
+        let rules = active.list_category_rules().unwrap_or_default();
+        let plan = plan_recategorization(&movements, &rules);
+        let uncategorized = movements
+            .iter()
+            .filter(|item| item.category.trim().eq_ignore_ascii_case("sin categoría"))
+            .count();
+        let lines = plan
+            .iter()
+            .take(40)
+            .map(|item| format!("• {} → {}", item.description, item.category))
+            .collect::<Vec<_>>();
+        let more = plan.len().saturating_sub(lines.len());
+        let mut text = format!(
+            "Sin categoría: {uncategorized} · con regla aplicable: {}\n{}",
+            plan.len(),
+            lines.join("\n")
+        );
+        if more > 0 {
+            text.push_str(&format!("\n… y {more} más"));
+        }
+        w.set_recategorize_text(text.into());
+        w.set_recategorize_status(if plan.is_empty() {
+            "Ningún movimiento «sin categoría» coincide con una regla activa.".into()
+        } else {
+            "Vista previa lista; confirma para guardar. Las categorías que escribiste no se tocan."
+                .into()
+        });
+        *recat_preview_state.borrow_mut() = plan;
+    });
+    let recat_confirm_ledger = Rc::clone(&ledger);
+    let recat_confirm_state = Rc::clone(&recat_plan);
+    let weak = window.as_weak();
+    window.on_confirm_recategorize(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let mut active = recat_confirm_ledger.borrow_mut();
+        let Some(active) = active.as_mut() else {
+            w.set_recategorize_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let plan = std::mem::take(&mut *recat_confirm_state.borrow_mut());
+        if plan.is_empty() {
+            w.set_recategorize_status(
+                "Genera una vista previa con cambios antes de confirmar".into(),
+            );
+            return;
+        }
+        match apply_recategorization(active, plan) {
+            Ok(count) => {
+                refresh_dashboard(&w, active);
+                w.set_recategorize_text("".into());
+                w.set_recategorize_status(format!("Recategorizados {count} movimientos").into());
+            }
+            Err(_) => w.set_recategorize_status("No se pudo guardar; no se cambió nada".into()),
+        }
     });
     let backup_ledger = Rc::clone(&ledger);
     let weak = window.as_weak();
@@ -958,26 +1026,25 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
         });
         if let (Some(first), Ok(reconciliations)) =
             (movements.first(), ledger.list_reconciliations())
-        {
-            if let Ok(totals) = reconciliation_totals(
+            && let Ok(totals) = reconciliation_totals(
                 &movements,
                 &reconciliations,
                 &first.account_id,
                 first.occurred_on.year(),
                 first.occurred_on.month(),
-            ) {
-                window.set_reconciliation_summary_text(
-                    format!(
-                        "Cuenta {} · {}/{}\nConciliado: {} · Pendiente: {}",
-                        first.account_id,
-                        first.occurred_on.month(),
-                        first.occurred_on.year(),
-                        money(totals.reconciled),
-                        money(totals.pending)
-                    )
-                    .into(),
-                );
-            }
+            )
+        {
+            window.set_reconciliation_summary_text(
+                format!(
+                    "Cuenta {} · {}/{}\nConciliado: {} · Pendiente: {}",
+                    first.account_id,
+                    first.occurred_on.month(),
+                    first.occurred_on.year(),
+                    money(totals.reconciled),
+                    money(totals.pending)
+                )
+                .into(),
+            );
         }
     }
     if let Ok(subscriptions) = ledger.list_subscriptions() {
@@ -1325,7 +1392,7 @@ fn group_thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push('.');
         }
         out.push(digit);
