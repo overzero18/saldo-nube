@@ -10,6 +10,10 @@ Este archivo se actualiza en cada cambio funcional, técnico o de seguridad.
 - La previsión a 6 meses incluye ahora los recurrentes: los ingresos suman y los gastos restan, mezclados por fecha con las suscripciones. Sigue etiquetada como estimación.
 - Migración SQLCipher 6: tabla `recurring_movements`. Las bases existentes la reciben al desbloquearse sin modificar sus datos.
 
+### Corregido — 2026-12-07 (previsión)
+
+- La columna de importe de la previsión mostraba `-+1.250,00 €` y `-−9,99 €` porque la interfaz anteponía un «-» fijo al signo que ya calcula el código. Ahora el signo lo pone solo el código (+ ingreso, − gasto). Detectado al revisar capturas de la ventana real.
+
 ### Técnico — 2026-12-07 (movimientos recurrentes)
 
 - Nuevo tipo `RecurringMovement` en el dominio, módulo `recurring` en la aplicación (`plan_due`, `apply_due`, `forecast_scheduled`) y cuatro métodos nuevos en `LedgerRepository` (`save_recurring_movement`, `list_recurring_movements`, `delete_recurring_movement`, `apply_recurring_atomically`). Sin dependencias nuevas.

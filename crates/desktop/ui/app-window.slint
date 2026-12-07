@@ -854,7 +854,7 @@ export component AppWindow inherits Window {
                                 spacing: 12px;
                                 Text { text: f.date; width: 100px; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
                                 Text { text: f.name; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                Text { text: "-" + f.amount; width: 100px; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
+                                Text { text: f.amount; width: 100px; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-alignment: right; }
                                 Text { text: "saldo " + f.balance; width: 150px; color: f.negative ? Theme.expense : Theme.muted; font-size: 13px; font-weight: f.negative ? 700 : 400; vertical-alignment: center; horizontal-alignment: right; }
                             }
                         }
