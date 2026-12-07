@@ -2,8 +2,8 @@
 
 use finanzas_application::LedgerRepository;
 use finanzas_domain::{
-    BankOffer, BillingFrequency, CategoryBudget, DomainError, LocalDate, Money, Movement,
-    MovementKind, PortfolioHolding, SavingsGoal, Subscription,
+    BankOffer, BillingFrequency, CategoryBudget, CategoryRule, DomainError, LocalDate, Money,
+    Movement, MovementKind, PortfolioHolding, Reconciliation, SavingsGoal, Subscription,
 };
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -200,6 +200,38 @@ fn migrate(connection: &mut Connection) -> Result<(), rusqlite::Error> {
         )?;
         transaction.commit()?;
     }
+    let migration_four_applied: Option<i64> = connection
+        .query_row(
+            "SELECT version FROM schema_migrations WHERE version = 4",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if migration_four_applied.is_none() {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(
+            "CREATE TABLE category_rules (
+                 id TEXT PRIMARY KEY NOT NULL,
+                 pattern TEXT NOT NULL,
+                 category TEXT NOT NULL,
+                 active INTEGER NOT NULL CHECK(active IN (0, 1))
+             );
+             INSERT INTO schema_migrations(version) VALUES (4);",
+        )?;
+        transaction.commit()?;
+    }
+    let migration_five_applied: Option<i64> = connection
+        .query_row(
+            "SELECT version FROM schema_migrations WHERE version = 5",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if migration_five_applied.is_none() {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch("CREATE TABLE reconciliations (movement_id TEXT PRIMARY KEY NOT NULL, reconciled_on TEXT NOT NULL, FOREIGN KEY(movement_id) REFERENCES movements(id)); INSERT INTO schema_migrations(version) VALUES (5);")?;
+        transaction.commit()?;
+    }
     Ok(())
 }
 
@@ -224,6 +256,19 @@ impl LedgerRepository for SqlCipherLedger {
                 movement.occurred_on.to_iso8601(),
             ],
         )?;
+        Ok(())
+    }
+
+    fn save_movements_atomically(&mut self, movements: Vec<Movement>) -> Result<(), Self::Error> {
+        let transaction = self.connection.transaction()?;
+        for movement in movements {
+            transaction.execute(
+                "INSERT OR IGNORE INTO accounts(id, label) VALUES (?1, ?1)",
+                [&movement.account_id],
+            )?;
+            transaction.execute("INSERT INTO movements(id, account_id, category, description, kind, amount_cents, occurred_on) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![movement.id, movement.account_id, movement.category, movement.description, movement_kind_to_db(movement.kind), movement.amount.cents(), movement.occurred_on.to_iso8601()])?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 
@@ -483,6 +528,73 @@ impl LedgerRepository for SqlCipherLedger {
         })
         .collect()
     }
+
+    fn save_category_rule(&mut self, rule: CategoryRule) -> Result<(), Self::Error> {
+        self.connection.execute(
+            "INSERT INTO category_rules(id, pattern, category, active) VALUES (?1, ?2, ?3, ?4)",
+            params![rule.id, rule.pattern, rule.category, i64::from(rule.active)],
+        )?;
+        Ok(())
+    }
+
+    fn list_category_rules(&self) -> Result<Vec<CategoryRule>, Self::Error> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, pattern, category, active FROM category_rules ORDER BY id ASC")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (id, pattern, category, active) = row?;
+            CategoryRule::new(id, pattern, category, active != 0)
+                .map_err(SqlCipherLedgerError::InvalidStoredData)
+        })
+        .collect()
+    }
+
+    fn set_category_rule_active(
+        &mut self,
+        rule_id: &str,
+        active: bool,
+    ) -> Result<bool, Self::Error> {
+        Ok(self.connection.execute(
+            "UPDATE category_rules SET active = ?2 WHERE id = ?1",
+            params![rule_id, i64::from(active)],
+        )? == 1)
+    }
+
+    fn save_reconciliation(&mut self, reconciliation: Reconciliation) -> Result<(), Self::Error> {
+        self.connection.execute("INSERT INTO reconciliations(movement_id, reconciled_on) VALUES (?1, ?2) ON CONFLICT(movement_id) DO UPDATE SET reconciled_on = excluded.reconciled_on", params![reconciliation.movement_id, reconciliation.reconciled_on.to_iso8601()])?;
+        Ok(())
+    }
+    fn delete_reconciliation(&mut self, movement_id: &str) -> Result<bool, Self::Error> {
+        Ok(self.connection.execute(
+            "DELETE FROM reconciliations WHERE movement_id = ?1",
+            [movement_id],
+        )? == 1)
+    }
+    fn list_reconciliations(&self) -> Result<Vec<Reconciliation>, Self::Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT movement_id, reconciled_on FROM reconciliations ORDER BY reconciled_on DESC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (movement_id, date) = row?;
+            Reconciliation::new(
+                movement_id,
+                LocalDate::from_iso8601(&date).map_err(SqlCipherLedgerError::InvalidStoredData)?,
+            )
+            .map_err(SqlCipherLedgerError::InvalidStoredData)
+        })
+        .collect()
+    }
 }
 
 const fn movement_kind_to_db(kind: MovementKind) -> i64 {
@@ -524,6 +636,8 @@ pub struct InMemoryLedger {
     savings_goals: Vec<SavingsGoal>,
     portfolio_holdings: Vec<PortfolioHolding>,
     bank_offers: Vec<BankOffer>,
+    category_rules: Vec<CategoryRule>,
+    reconciliations: Vec<Reconciliation>,
 }
 
 impl LedgerRepository for InMemoryLedger {
@@ -531,6 +645,11 @@ impl LedgerRepository for InMemoryLedger {
 
     fn save_movement(&mut self, movement: Movement) -> Result<(), Self::Error> {
         self.movements.push(movement);
+        Ok(())
+    }
+
+    fn save_movements_atomically(&mut self, movements: Vec<Movement>) -> Result<(), Self::Error> {
+        self.movements.extend(movements);
         Ok(())
     }
 
@@ -600,6 +719,46 @@ impl LedgerRepository for InMemoryLedger {
     fn list_bank_offers(&self) -> Result<Vec<BankOffer>, Self::Error> {
         Ok(self.bank_offers.clone())
     }
+
+    fn save_category_rule(&mut self, rule: CategoryRule) -> Result<(), Self::Error> {
+        self.category_rules.push(rule);
+        Ok(())
+    }
+
+    fn list_category_rules(&self) -> Result<Vec<CategoryRule>, Self::Error> {
+        Ok(self.category_rules.clone())
+    }
+
+    fn set_category_rule_active(
+        &mut self,
+        rule_id: &str,
+        active: bool,
+    ) -> Result<bool, Self::Error> {
+        let Some(rule) = self
+            .category_rules
+            .iter_mut()
+            .find(|rule| rule.id == rule_id)
+        else {
+            return Ok(false);
+        };
+        rule.active = active;
+        Ok(true)
+    }
+    fn save_reconciliation(&mut self, reconciliation: Reconciliation) -> Result<(), Self::Error> {
+        self.reconciliations
+            .retain(|item| item.movement_id != reconciliation.movement_id);
+        self.reconciliations.push(reconciliation);
+        Ok(())
+    }
+    fn delete_reconciliation(&mut self, movement_id: &str) -> Result<bool, Self::Error> {
+        let initial = self.reconciliations.len();
+        self.reconciliations
+            .retain(|item| item.movement_id != movement_id);
+        Ok(self.reconciliations.len() != initial)
+    }
+    fn list_reconciliations(&self) -> Result<Vec<Reconciliation>, Self::Error> {
+        Ok(self.reconciliations.clone())
+    }
 }
 
 #[cfg(test)]
@@ -607,7 +766,7 @@ mod tests {
     use finanzas_application::{
         LedgerRepository, calculate_current_summary, record_movement, remove_movement,
     };
-    use finanzas_domain::{LocalDate, Money, Movement, MovementKind};
+    use finanzas_domain::{LocalDate, Money, Movement, MovementKind, Reconciliation};
 
     use super::{InMemoryLedger, SqlCipherLedger, SqlCipherLedgerError, configure_cipher, migrate};
 
@@ -843,5 +1002,76 @@ mod tests {
         assert!(remove_movement(&mut ledger, "delete").unwrap());
         assert_eq!(ledger.list_movements().unwrap(), vec![first]);
         assert!(!remove_movement(&mut ledger, "missing").unwrap());
+    }
+
+    #[test]
+    fn category_rules_survive_an_encrypted_reopen() {
+        let path = std::env::temp_dir().join(format!("finanzas-rules-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let rule = finanzas_domain::CategoryRule::new(
+            "r-1".into(),
+            "panadería".into(),
+            "alimentación".into(),
+            true,
+        )
+        .unwrap();
+        let mut ledger = SqlCipherLedger::open(&path, "clave-reglas-prueba").unwrap();
+        finanzas_application::record_category_rule(&mut ledger, rule.clone()).unwrap();
+        drop(ledger);
+
+        let reopened = SqlCipherLedger::open(&path, "clave-reglas-prueba").unwrap();
+        assert_eq!(reopened.list_category_rules().unwrap(), vec![rule]);
+        drop(reopened);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn atomic_import_rolls_back_and_reconciliations_survive_reopen() {
+        let path = std::env::temp_dir().join(format!("finanzas-import-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let first = Movement::new(
+            "atomic-1".into(),
+            "general".into(),
+            "hogar".into(),
+            "Luz".into(),
+            MovementKind::Expense,
+            Money::from_cents(1_250),
+            LocalDate::new(2026, 10, 1).unwrap(),
+        )
+        .unwrap();
+        let duplicate = Movement::new(
+            "atomic-1".into(),
+            "general".into(),
+            "hogar".into(),
+            "Agua".into(),
+            MovementKind::Expense,
+            Money::from_cents(500),
+            LocalDate::new(2026, 10, 2).unwrap(),
+        )
+        .unwrap();
+        let mut ledger = SqlCipherLedger::open(&path, "clave-import-prueba").unwrap();
+        assert!(
+            ledger
+                .save_movements_atomically(vec![first.clone(), duplicate])
+                .is_err()
+        );
+        assert!(ledger.list_movements().unwrap().is_empty());
+        ledger
+            .save_movements_atomically(vec![first.clone()])
+            .unwrap();
+        finanzas_application::reconcile_movement(
+            &mut ledger,
+            Reconciliation::new(first.id.clone(), LocalDate::new(2026, 10, 3).unwrap()).unwrap(),
+        )
+        .unwrap();
+        drop(ledger);
+        let reopened = SqlCipherLedger::open(&path, "clave-import-prueba").unwrap();
+        assert_eq!(reopened.list_movements().unwrap(), vec![first.clone()]);
+        assert_eq!(
+            reopened.list_reconciliations().unwrap(),
+            vec![Reconciliation::new(first.id, LocalDate::new(2026, 10, 3).unwrap()).unwrap()]
+        );
+        drop(reopened);
+        let _ = std::fs::remove_file(path);
     }
 }

@@ -1,12 +1,14 @@
 //! Punto de entrada de escritorio. No abre red ni persiste datos sin desbloqueo explícito.
 use finanzas_application::{
-    LedgerRepository, calculate_current_summary, record_bank_offer, record_category_budget,
-    record_movement, record_portfolio_holding, record_savings_goal, record_subscription,
-    remove_movement, revise_movement,
+    CsvPreview, LedgerRepository, beneficiaries, calculate_current_summary,
+    change_category_rule_state, export_movements_csv, filter_movements_advanced, preview_csv,
+    reconcile_movement, reconciliation_totals, record_bank_offer, record_category_budget,
+    record_category_rule, record_movement, record_portfolio_holding, record_savings_goal,
+    record_subscription, remove_movement, revise_movement, suggest_category, undo_reconciliation,
 };
 use finanzas_domain::{
-    BankOffer, BillingFrequency, CategoryBudget, LocalDate, Money, Movement, MovementKind,
-    PortfolioHolding, SavingsGoal, Subscription,
+    BankOffer, BillingFrequency, CategoryBudget, CategoryRule, LocalDate, Money, Movement,
+    MovementKind, PortfolioHolding, Reconciliation, SavingsGoal, Subscription,
 };
 use finanzas_infrastructure::{SqlCipherLedger, SqlCipherLedgerError};
 use std::{
@@ -21,13 +23,194 @@ slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
     let window = AppWindow::new()?;
+    // Deja que el compositor ajuste la ventana al área útil del monitor al arrancar.
+    // No es pantalla completa: conserva la barra del sistema y los controles de ventana.
+    window.window().set_maximized(true);
     let weak = window.as_weak();
     window.on_toggle_theme(move || {
         if let Some(w) = weak.upgrade() {
             w.set_dark_mode(!w.get_dark_mode())
         }
     });
+    let weak = window.as_weak();
+    window.on_navigate(move |section| {
+        let Some(w) = weak.upgrade() else { return };
+        w.set_active_section(section);
+        if section == 0 || section == 1 {
+            return;
+        }
+        if !w.get_is_unlocked() {
+            w.set_unlock_open(true);
+            w.set_unlock_status("Desbloquea primero tu espacio local".into());
+            return;
+        }
+        match section {
+            2 => {
+                w.set_subscription_form_open(true);
+                w.set_subscription_status("".into());
+            }
+            3 => {
+                w.set_planning_open(true);
+                w.set_planning_status("".into());
+            }
+            4 | 5 => {
+                w.set_portfolio_open(true);
+                w.set_holding_status("".into());
+            }
+            _ => {}
+        }
+    });
     let ledger = Rc::new(RefCell::new(None::<SqlCipherLedger>));
+    let export_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_export_csv(move |path| {
+        let Some(w) = weak.upgrade() else { return };
+        let active = export_ledger.borrow();
+        let Some(active) = active.as_ref() else {
+            w.set_export_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let path = PathBuf::from(path.as_str());
+        if path.as_os_str().is_empty() || path.exists() {
+            w.set_export_status("Indica una ruta nueva; no se sobrescribió ningún archivo".into());
+            return;
+        }
+        match fs::write(
+            &path,
+            export_movements_csv(&active.list_movements().unwrap_or_default()),
+        ) {
+            Ok(()) => w.set_export_status("CSV exportado localmente".into()),
+            Err(_) => w.set_export_status("No se pudo escribir el CSV".into()),
+        }
+    });
+    let filter_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_filter_movements(move |text, account, category, kind, year, month| {
+        let Some(w) = weak.upgrade() else { return };
+        let active = filter_ledger.borrow();
+        let Some(active) = active.as_ref() else {
+            return;
+        };
+        let kind = match kind.trim().to_lowercase().as_str() {
+            "gasto" => Some(MovementKind::Expense),
+            "ingreso" => Some(MovementKind::Income),
+            _ => None,
+        };
+        let year = year.trim().parse::<u16>().ok();
+        let month = month
+            .trim()
+            .parse::<u8>()
+            .ok()
+            .filter(|value| *value >= 1 && *value <= 12);
+        let items = filter_movements_advanced(
+            &active.list_movements().unwrap_or_default(),
+            &text,
+            &account,
+            &category,
+            kind,
+            year,
+            month,
+        );
+        let list = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                format!(
+                    "{}. {} · {} · {} · {}",
+                    index + 1,
+                    item.occurred_on.to_iso8601(),
+                    item.category,
+                    item.description,
+                    money(item.amount)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        w.set_movement_list_text(if list.is_empty() {
+            "No hay coincidencias.".into()
+        } else {
+            list.into()
+        });
+        if let Ok(summary) = finanzas_domain::BudgetSummary::from_movements(&items) {
+            w.set_period_report_text(
+                format!(
+                    "Ingresos: {} · Gastos: {} · Resultado: {}",
+                    money(summary.income),
+                    money(summary.expenses),
+                    money(summary.balance().unwrap_or(Money::ZERO))
+                )
+                .into(),
+            );
+        }
+    });
+    let csv_preview = Rc::new(RefCell::new(None::<CsvPreview>));
+    let preview_ledger = Rc::clone(&ledger);
+    let preview_state = Rc::clone(&csv_preview);
+    let weak = window.as_weak();
+    window.on_preview_csv(move |path| {
+        let Some(w) = weak.upgrade() else { return };
+        let active = preview_ledger.borrow();
+        let Some(active) = active.as_ref() else {
+            w.set_csv_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let csv = match fs::read_to_string(path.as_str()) {
+            Ok(value) => value,
+            Err(_) => {
+                w.set_csv_status("No se pudo leer el CSV local".into());
+                return;
+            }
+        };
+        let preview = preview_csv(
+            &csv,
+            &active.list_movements().unwrap_or_default(),
+            &active.list_category_rules().unwrap_or_default(),
+        );
+        let text = format!(
+            "Movimientos válidos: {} · duplicados omitidos: {}\nCategorías propuestas:\n{}\nErrores:\n{}",
+            preview.movements.len(),
+            preview.duplicates,
+            preview.suggestions.join("\n"),
+            preview.errors.join("\n")
+        );
+        w.set_csv_preview_text(text.into());
+        w.set_csv_status(if preview.errors.is_empty() {
+            "Vista previa lista; confirma para guardar.".into()
+        } else {
+            "Corrige los errores antes de importar; no se guardará nada.".into()
+        });
+        *preview_state.borrow_mut() = Some(preview);
+    });
+    let confirm_ledger = Rc::clone(&ledger);
+    let confirm_state = Rc::clone(&csv_preview);
+    let weak = window.as_weak();
+    window.on_confirm_csv_import(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let mut active = confirm_ledger.borrow_mut();
+        let Some(active) = active.as_mut() else {
+            w.set_csv_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let Some(preview) = confirm_state.borrow_mut().take() else {
+            w.set_csv_status("Genera una vista previa antes de confirmar".into());
+            return;
+        };
+        if !preview.errors.is_empty() {
+            w.set_csv_status("El CSV contiene errores; no se importó nada".into());
+            return;
+        }
+        let mut movements = preview.movements;
+        for movement in &mut movements {
+            movement.id = movement_id();
+        }
+        let count = movements.len();
+        if active.save_movements_atomically(movements).is_err() {
+            w.set_csv_status("No se pudo guardar el CSV; no se importó nada".into());
+            return;
+        }
+        refresh_dashboard(&w, active);
+        w.set_csv_status(format!("Importados {count} movimientos locales").into());
+    });
     let backup_ledger = Rc::clone(&ledger);
     let weak = window.as_weak();
     window.on_create_backup(move |passphrase| {
@@ -151,6 +334,102 @@ fn main() -> Result<(), slint::PlatformError> {
                 Err(_) => w.set_planning_status("No se pudo guardar el presupuesto".into()),
             },
             Err(_) => w.set_planning_status("Completa categoría y límite válido".into()),
+        }
+    });
+    let rules_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_save_category_rule(move |pattern, category| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut active = rules_ledger.borrow_mut();
+        let Some(active) = active.as_mut() else {
+            w.set_planning_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        match build_category_rule(&pattern, &category) {
+            Ok(rule) => match record_category_rule(active, rule) {
+                Ok(()) => {
+                    refresh_dashboard(&w, active);
+                    w.set_rule_pattern_input("".into());
+                    w.set_rule_category_input("".into());
+                    w.set_planning_status("Regla local guardada".into());
+                }
+                Err(_) => w.set_planning_status("No se pudo guardar la regla local".into()),
+            },
+            Err(error) => w.set_planning_status(error.into()),
+        }
+    });
+    let rule_state_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_set_category_rule_active(move |number, active| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut ledger = rule_state_ledger.borrow_mut();
+        let Some(ledger) = ledger.as_mut() else {
+            w.set_planning_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let Ok(position) = parse_movement_position(&number) else {
+            w.set_planning_status("Indica un número de regla válido".into());
+            return;
+        };
+        let Some(rule) = ledger
+            .list_category_rules()
+            .ok()
+            .and_then(|rules| rules.into_iter().nth(position - 1))
+        else {
+            w.set_planning_status("No existe una regla con ese número".into());
+            return;
+        };
+        match change_category_rule_state(ledger, &rule.id, active) {
+            Ok(true) => {
+                refresh_dashboard(&w, ledger);
+                w.set_planning_status(if active {
+                    "Regla activada".into()
+                } else {
+                    "Regla desactivada".into()
+                });
+            }
+            _ => w.set_planning_status("No se pudo actualizar la regla".into()),
+        }
+    });
+    let reconciliation_ledger = Rc::clone(&ledger);
+    let weak = window.as_weak();
+    window.on_set_movement_reconciled(move |number, reconciled| {
+        let Some(w) = weak.upgrade() else { return };
+        let mut ledger = reconciliation_ledger.borrow_mut();
+        let Some(ledger) = ledger.as_mut() else {
+            w.set_delete_status("Desbloquea primero tu espacio local".into());
+            return;
+        };
+        let Ok(position) = parse_movement_position(&number) else {
+            w.set_delete_status("Indica un número válido".into());
+            return;
+        };
+        let Some(movement) = ledger
+            .list_movements()
+            .ok()
+            .and_then(|items| movement_at_position(items, position))
+        else {
+            w.set_delete_status("No existe ese movimiento".into());
+            return;
+        };
+        let result = if reconciled {
+            Reconciliation::new(movement.id.clone(), movement.occurred_on)
+                .map_err(|_| ())
+                .and_then(|item| reconcile_movement(ledger, item).map_err(|_| ()))
+        } else {
+            undo_reconciliation(ledger, &movement.id)
+                .map(|_| ())
+                .map_err(|_| ())
+        };
+        if result.is_ok() {
+            refresh_dashboard(&w, ledger);
+            w.set_delete_status(if reconciled {
+                "Movimiento conciliado".into()
+            } else {
+                "Conciliación deshecha".into()
+            });
+        } else {
+            w.set_delete_status("No se pudo actualizar la conciliación".into());
         }
     });
     let goal_ledger = Rc::clone(&ledger);
@@ -292,6 +571,15 @@ fn main() -> Result<(), slint::PlatformError> {
             w.set_form_status("Desbloquea primero tu espacio local".into());
             return;
         };
+        let category = if category.trim().is_empty() {
+            active
+                .list_category_rules()
+                .ok()
+                .and_then(|rules| suggest_category(&rules, &description))
+                .unwrap_or_else(|| category.to_string())
+        } else {
+            category.to_string()
+        };
         let editing_id = w.get_editing_movement_id();
         match build_movement_with_id(
             &editing_id,
@@ -424,6 +712,16 @@ fn build_savings_goal(name: &str, target: &str, saved: &str) -> Result<SavingsGo
     .map_err(|_| "Completa nombre y cantidades válidas".into())
 }
 
+fn build_category_rule(pattern: &str, category: &str) -> Result<CategoryRule, String> {
+    CategoryRule::new(
+        format!("r-{}", timestamp_nanos()),
+        pattern.into(),
+        category.into(),
+        true,
+    )
+    .map_err(|_| "Completa el texto y la categoría de la regla".into())
+}
+
 fn build_holding(
     account: &str,
     name: &str,
@@ -526,6 +824,35 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
         } else {
             analysis.into()
         });
+        let beneficiaries = beneficiaries(&movements).join("\n");
+        window.set_beneficiary_list_text(if beneficiaries.is_empty() {
+            "Sin beneficiarios todavía.".into()
+        } else {
+            beneficiaries.into()
+        });
+        if let (Some(first), Ok(reconciliations)) =
+            (movements.first(), ledger.list_reconciliations())
+        {
+            if let Ok(totals) = reconciliation_totals(
+                &movements,
+                &reconciliations,
+                &first.account_id,
+                first.occurred_on.year(),
+                first.occurred_on.month(),
+            ) {
+                window.set_reconciliation_summary_text(
+                    format!(
+                        "Cuenta {} · {}/{}\nConciliado: {} · Pendiente: {}",
+                        first.account_id,
+                        first.occurred_on.month(),
+                        first.occurred_on.year(),
+                        money(totals.reconciled),
+                        money(totals.pending)
+                    )
+                    .into(),
+                );
+            }
+        }
     }
     if let Ok(subscriptions) = ledger.list_subscriptions() {
         let list = subscriptions
@@ -631,6 +958,27 @@ fn refresh_dashboard(window: &AppWindow, ledger: &SqlCipherLedger) {
             .join("\n\n");
         window.set_bank_list_text(if list.is_empty() {
             "No hay comparativas anotadas.".into()
+        } else {
+            list.into()
+        });
+    }
+    if let Ok(rules) = ledger.list_category_rules() {
+        let list = rules
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| {
+                let state = if rule.active { "activa" } else { "inactiva" };
+                format!(
+                    "{}. Si contiene «{}» → {} ({state})",
+                    index + 1,
+                    rule.pattern,
+                    rule.category
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        window.set_rule_list_text(if list.is_empty() {
+            "No hay reglas locales definidas.".into()
         } else {
             list.into()
         });

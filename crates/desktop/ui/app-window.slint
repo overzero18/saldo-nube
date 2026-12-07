@@ -71,11 +71,28 @@ component LocalInput inherits Rectangle {
     }
 }
 
+component SidebarItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <color> text-color;
+    in property <color> accent;
+    callback clicked();
+    height: 38px; border-radius: 8px;
+    background: active ? accent.with-alpha(0.14) : #00000000;
+    Text { x: 10px; width: parent.width - 20px; height: parent.height; text: label; color: active ? accent : text-color.with-alpha(0.72); font-size: 15px; font-weight: active ? 600 : 400; vertical-alignment: center; }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
 export component AppWindow inherits Window {
     title: "Saldo Nube · local";
-    preferred-width: 1080px; preferred-height: 900px; min-height: 680px;
+    preferred-width: 1280px; preferred-height: 800px; min-width: 960px; min-height: 680px;
     in-out property <bool> dark-mode: true;
+    in-out property <int> active-section: 0;
     in-out property <bool> form-open: false;
+    in-out property <bool> csv-import-open: false;
+    in-out property <string> csv-path-input: "";
+    in-out property <string> csv-preview-text: "";
+    in-out property <string> csv-status: "";
     in-out property <bool> unlock-open: true;
     in-out property <bool> is-unlocked: false;
     in-out property <string> unlock-input: "";
@@ -117,7 +134,23 @@ export component AppWindow inherits Window {
     in-out property <string> planning-status: "";
     in-out property <string> budget-list-text: "No hay presupuestos definidos.";
     in-out property <string> goal-list-text: "No hay objetivos de ahorro definidos.";
+    in-out property <string> rule-pattern-input: "";
+    in-out property <string> rule-category-input: "";
+    in-out property <string> rule-list-text: "No hay reglas locales definidas.";
+    in-out property <string> selected-rule-number: "1";
     in-out property <string> category-analysis-text: "Aún no hay gastos por categoría.";
+    in-out property <string> search-text-input: "";
+    in-out property <string> filter-account-input: "";
+    in-out property <string> filter-category-input: "";
+    in-out property <string> filter-type-input: "";
+    in-out property <string> filter-year-input: "";
+    in-out property <string> filter-month-input: "";
+    in-out property <string> period-report-text: "Selecciona año y mes para el informe.";
+    in-out property <string> beneficiary-list-text: "Sin beneficiarios todavía.";
+    in-out property <string> reconciliation-summary-text: "Sin movimientos para conciliar.";
+    in-out property <bool> export-open: false;
+    in-out property <string> export-path-input: "";
+    in-out property <string> export-status: "";
     in-out property <bool> portfolio-open: false;
     in-out property <string> holding-account-input: "general";
     in-out property <string> holding-name-input: "";
@@ -135,14 +168,22 @@ export component AppWindow inherits Window {
     in-out property <string> bank-date-input: "2026-10-17";
     in-out property <string> bank-list-text: "No hay comparativas anotadas.";
     callback toggle-theme();
+    callback navigate(int);
     callback unlock(string, string);
     callback save-movement(int, string, string, string, string, string);
+    callback preview-csv(string);
+    callback confirm-csv-import();
+    callback filter-movements(string, string, string, string, string, string);
+    callback export-csv(string);
     callback delete-movement(string);
     callback edit-movement(string);
     callback create-backup(string);
     callback save-subscription(int, string, string, string);
     callback save-budget(string, string, string, string);
     callback save-goal(string, string, string);
+    callback save-category-rule(string, string);
+    callback set-category-rule-active(string, bool);
+    callback set-movement-reconciled(string, bool);
     callback save-holding(string, string, string, string, string, string);
     callback save-bank-offer(string, string, string, string, string, string);
     property <color> page: dark-mode ? #101418 : #f5f7fa;
@@ -164,12 +205,12 @@ export component AppWindow inherits Window {
                 Text { text: "SALDO"; color: available; font-size: 13px; font-weight: 700; }
                 Text { text: "Nube"; color: text-color; font-size: 22px; font-weight: 650; }
                 Rectangle { height: 20px; }
-                Text { text: "Resumen"; color: text-color; font-size: 16px; font-weight: 600; }
-                Text { text: "Movimientos"; color: muted; font-size: 16px; }
-                Text { text: "Suscripciones"; color: muted; font-size: 16px; }
-                Text { text: "Presupuestos"; color: muted; font-size: 16px; }
-                Text { text: "Cuentas"; color: muted; font-size: 16px; }
-                Text { text: "Cartera"; color: muted; font-size: 16px; }
+                SidebarItem { label: "Resumen"; active: active-section == 0; text-color: text-color; accent: available; clicked => { root.navigate(0); } }
+                SidebarItem { label: "Movimientos"; active: active-section == 1; text-color: text-color; accent: available; clicked => { root.navigate(1); } }
+                SidebarItem { label: "Suscripciones"; active: active-section == 2; text-color: text-color; accent: available; clicked => { root.navigate(2); } }
+                SidebarItem { label: "Presupuestos"; active: active-section == 3; text-color: text-color; accent: available; clicked => { root.navigate(3); } }
+                SidebarItem { label: "Cuentas"; active: active-section == 4; text-color: text-color; accent: available; clicked => { root.navigate(4); } }
+                SidebarItem { label: "Cartera"; active: active-section == 5; text-color: text-color; accent: available; clicked => { root.navigate(5); } }
                 Rectangle { vertical-stretch: 1; }
                 Text { text: is-unlocked ? "Cifrado · local · sin red" : "Bloqueado · local · sin red"; color: muted; font-size: 12px; wrap: word-wrap; }
             }
@@ -189,6 +230,12 @@ export component AppWindow inherits Window {
                     primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available;
                     clicked => { if is-unlocked { root.portfolio-open = true; root.holding-status = ""; } else { root.unlock-open = true; root.unlock-status = "Desbloquea primero tu espacio local"; } }
                 }
+                ActionButton {
+                    label: "Importar CSV";
+                    primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available;
+                    clicked => { if is-unlocked { root.csv-import-open = true; root.csv-status = ""; } else { root.unlock-open = true; root.unlock-status = "Desbloquea primero tu espacio local"; } }
+                }
+                ActionButton { label: "Exportar CSV"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { if is-unlocked { root.export-open = true; root.export-status = ""; } } }
                 ActionButton {
                     label: "+ Movimiento";
                     primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available;
@@ -245,6 +292,31 @@ export component AppWindow inherits Window {
                         ActionButton { label: "Guardar ingreso"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.save-movement(1, account-input, category-input, description-input, amount-input, date-input); } }
                         ActionButton { label: "Cancelar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.form-open = false; } }
                     }
+                }
+            }
+            if csv-import-open : Rectangle {
+                border-radius: 14px; background: surface; border-width: 1px; border-color: available.with-alpha(0.6);
+                VerticalLayout { padding: 18px; spacing: 10px;
+                    Text { text: "Importar CSV local"; color: text-color; font-size: 18px; font-weight: 600; }
+                    Text { text: "Formato: fecha, descripción, importe, tipo, categoría, cuenta. La vista previa no guarda datos."; color: muted; font-size: 13px; wrap: word-wrap; }
+                    LocalInput { value <=> root.csv-path-input; placeholder: "Ruta local del archivo CSV"; field-color: field; text-color: text-color; outline: border; }
+                    HorizontalBox { spacing: 12px;
+                        ActionButton { label: "Ver vista previa"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.preview-csv(csv-path-input); } }
+                        ActionButton { label: "Confirmar importación"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.confirm-csv-import(); } }
+                        ActionButton { label: "Cerrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.csv-import-open = false; } }
+                    }
+                    Text { text: csv-status; color: expense; font-size: 13px; visible: !csv-status.is-empty; wrap: word-wrap; }
+                    Text { text: csv-preview-text; color: muted; font-size: 13px; wrap: word-wrap; }
+                }
+            }
+            if export-open : Rectangle {
+                border-radius: 14px; background: surface; border-width: 1px; border-color: available.with-alpha(0.6);
+                VerticalLayout { padding: 18px; spacing: 10px;
+                    Text { text: "Exportar CSV local"; color: text-color; font-size: 18px; font-weight: 600; }
+                    Text { text: "Indica una ruta de archivo nueva; nunca se sobrescribe un CSV existente."; color: muted; font-size: 13px; wrap: word-wrap; }
+                    LocalInput { value <=> root.export-path-input; placeholder: "Ruta local, ej. /home/usuario/movimientos.csv"; field-color: field; text-color: text-color; outline: border; }
+                    HorizontalBox { spacing: 12px; ActionButton { label: "Exportar"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.export-csv(export-path-input); } } ActionButton { label: "Cerrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.export-open = false; } } }
+                    Text { text: export-status; color: muted; font-size: 13px; wrap: word-wrap; }
                 }
             }
             if backup-open : Rectangle {
@@ -315,6 +387,21 @@ export component AppWindow inherits Window {
                         spacing: 16px;
                         ActionButton { label: "Guardar objetivo"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.save-goal(goal-name-input, goal-target-input, goal-saved-input); } }
                     }
+                    Text { text: "Regla de categorización local"; color: text-color; font-size: 15px; font-weight: 600; }
+                    Text { text: "Si la categoría queda vacía, la primera regla que coincida con la descripción la propondrá. No se envía ningún dato."; color: muted; font-size: 13px; wrap: word-wrap; }
+                    HorizontalBox {
+                        spacing: 16px;
+                        LocalInput { value <=> root.rule-pattern-input; placeholder: "Texto a buscar (ej. supermercado)"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
+                        LocalInput { value <=> root.rule-category-input; placeholder: "Categoría"; field-color: field; text-color: text-color; outline: border; }
+                        ActionButton { label: "Guardar regla"; primary: true; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.save-category-rule(rule-pattern-input, rule-category-input); } }
+                    }
+                    Text { text: "Reglas\n" + rule-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
+                    HorizontalBox {
+                        spacing: 12px;
+                        LocalInput { value <=> root.selected-rule-number; placeholder: "N.º de regla"; field-color: field; text-color: text-color; outline: border; }
+                        ActionButton { label: "Activar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.set-category-rule-active(selected-rule-number, true); } }
+                        ActionButton { label: "Desactivar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: expense; clicked => { root.set-category-rule-active(selected-rule-number, false); } }
+                    }
                     Text { text: planning-status; color: expense; font-size: 13px; visible: !planning-status.is-empty; }
                     Text { text: "Presupuestos\n" + budget-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
                     Text { text: "Objetivos\n" + goal-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
@@ -375,7 +462,22 @@ export component AppWindow inherits Window {
                         Text { text: recent-text; color: muted; font-size: 13px; wrap: word-wrap; }
                         Rectangle { height: 8px; }
                         Text { text: movement-list-text; color: text-color; font-size: 14px; wrap: word-wrap; }
+                        HorizontalBox { spacing: 10px;
+                            LocalInput { value <=> root.search-text-input; placeholder: "Buscar"; field-color: field; text-color: text-color; outline: border; horizontal-stretch: 1; }
+                            LocalInput { value <=> root.filter-account-input; placeholder: "Cuenta"; field-color: field; text-color: text-color; outline: border; }
+                            LocalInput { value <=> root.filter-category-input; placeholder: "Categoría"; field-color: field; text-color: text-color; outline: border; }
+                        }
+                        HorizontalBox { spacing: 10px;
+                            LocalInput { value <=> root.filter-type-input; placeholder: "Tipo: gasto/ingreso"; field-color: field; text-color: text-color; outline: border; }
+                            LocalInput { value <=> root.filter-year-input; placeholder: "Año"; field-color: field; text-color: text-color; outline: border; }
+                            LocalInput { value <=> root.filter-month-input; placeholder: "Mes"; field-color: field; text-color: text-color; outline: border; }
+                            ActionButton { label: "Filtrar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.filter-movements(search-text-input, filter-account-input, filter-category-input, filter-type-input, filter-year-input, filter-month-input); } }
+                        }
                         Text { text: "Gastos por categoría\n" + category-analysis-text; color: muted; font-size: 13px; wrap: word-wrap; }
+                        Text { text: "Beneficiarios locales\n" + beneficiary-list-text; color: muted; font-size: 13px; wrap: word-wrap; }
+                        Text { text: "Conciliación\n" + reconciliation-summary-text; color: muted; font-size: 13px; wrap: word-wrap; }
+                        Text { text: "Informe del periodo\n" + period-report-text; color: muted; font-size: 13px; wrap: word-wrap; }
+                        Text { text: "Interpretación: los datos son manuales y locales; no hay cotizaciones ni recomendaciones financieras."; color: muted; font-size: 12px; wrap: word-wrap; }
                         Text { text: "Introduce el número de la lista del registro que quieras revisar."; color: muted; font-size: 13px; wrap: word-wrap; }
                         HorizontalBox {
                             spacing: 16px;
@@ -390,6 +492,8 @@ export component AppWindow inherits Window {
                                 label: "Eliminar seleccionado"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: expense;
                                 clicked => { root.pending-delete-number = root.selected-movement-number; root.delete-confirmation-open = true; root.delete-status = ""; }
                             }
+                            ActionButton { label: "Conciliar"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: income; clicked => { root.set-movement-reconciled(root.selected-movement-number, true); } }
+                            ActionButton { label: "Deshacer conciliación"; primary: false; surface-color: surface; text-color: text-color; outline-color: border; accent: available; clicked => { root.set-movement-reconciled(root.selected-movement-number, false); } }
                         }
                         if delete-confirmation-open : VerticalLayout {
                             spacing: 14px;

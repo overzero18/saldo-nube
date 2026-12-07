@@ -78,9 +78,11 @@ No hay dependencia de la interfaz en las reglas de dinero, fechas o presupuestos
 
 ## Seguridad y documentación
 
+- [Especificación de producto](docs/PRD.md)
 - [Arquitectura](docs/ARCHITECTURE.md)
 - [Persistencia y copias cifradas](docs/PERSISTENCE.md)
 - [Seguridad](docs/SECURITY.md)
+- [Estilo de código y pruebas](docs/CODE_STYLE.md)
 - [Política de divulgación](SECURITY.md)
 - [Dependencias](docs/DEPENDENCIES.md)
 - [Empaquetado](docs/DISTRIBUTION.md)

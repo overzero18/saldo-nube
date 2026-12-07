@@ -25,6 +25,31 @@ impl Money {
         self.cents >= 0
     }
 
+    /// Convierte una cantidad local `12,50` o `12.50` sin punto flotante.
+    pub fn from_decimal(value: &str) -> Result<Self, DomainError> {
+        let normalized = value.trim().replace('.', ",");
+        let (whole, fraction) = normalized.split_once(',').unwrap_or((&normalized, ""));
+        let euros: i64 = whole.parse().map_err(|_| DomainError::InvalidAmount)?;
+        let cents = match fraction.len() {
+            0 => 0,
+            1 => {
+                fraction
+                    .parse::<i64>()
+                    .map_err(|_| DomainError::InvalidAmount)?
+                    * 10
+            }
+            2 => fraction
+                .parse::<i64>()
+                .map_err(|_| DomainError::InvalidAmount)?,
+            _ => return Err(DomainError::InvalidAmount),
+        };
+        euros
+            .checked_mul(100)
+            .and_then(|value| value.checked_add(cents))
+            .map(Self::from_cents)
+            .ok_or(DomainError::ArithmeticOverflow)
+    }
+
     pub fn checked_add(self, other: Self) -> Option<Self> {
         self.cents.checked_add(other.cents).map(Self::from_cents)
     }
@@ -253,6 +278,59 @@ impl Movement {
     }
 }
 
+/// Regla local para proponer una categoría a partir de la descripción.
+/// No consulta servicios externos ni modifica un movimiento ya categorizado.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CategoryRule {
+    pub id: String,
+    pub pattern: String,
+    pub category: String,
+    pub active: bool,
+}
+
+/// Marca local de conciliación; conserva el movimiento original intacto.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reconciliation {
+    pub movement_id: String,
+    pub reconciled_on: LocalDate,
+}
+
+impl Reconciliation {
+    pub fn new(movement_id: String, reconciled_on: LocalDate) -> Result<Self, DomainError> {
+        validate_text("id del movimiento", &movement_id)?;
+        Ok(Self {
+            movement_id,
+            reconciled_on,
+        })
+    }
+}
+
+impl CategoryRule {
+    pub fn new(
+        id: String,
+        pattern: String,
+        category: String,
+        active: bool,
+    ) -> Result<Self, DomainError> {
+        validate_text("id", &id)?;
+        validate_text("texto de la regla", &pattern)?;
+        validate_text("categoría", &category)?;
+        Ok(Self {
+            id,
+            pattern,
+            category,
+            active,
+        })
+    }
+
+    pub fn matches(&self, description: &str) -> bool {
+        self.active
+            && description
+                .to_lowercase()
+                .contains(&self.pattern.to_lowercase())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BillingFrequency {
     Monthly,
@@ -439,8 +517,8 @@ fn validate_text(field: &'static str, value: &str) -> Result<(), DomainError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BankOffer, BillingFrequency, BudgetSummary, CategoryBudget, DomainError, LocalDate, Money,
-        Movement, MovementKind, PortfolioHolding, SavingsGoal, Subscription,
+        BankOffer, BillingFrequency, BudgetSummary, CategoryBudget, CategoryRule, DomainError,
+        LocalDate, Money, Movement, MovementKind, PortfolioHolding, SavingsGoal, Subscription,
     };
 
     fn date() -> LocalDate {
@@ -585,5 +663,20 @@ mod tests {
             date(),
         );
         assert_eq!(result, Err(DomainError::InvalidOfficialSource));
+    }
+
+    #[test]
+    fn category_rule_matches_case_insensitively_only_when_active() {
+        let active = CategoryRule::new(
+            "r-1".into(),
+            "Supermercado".into(),
+            "alimentación".into(),
+            true,
+        )
+        .unwrap();
+        let inactive =
+            CategoryRule::new("r-2".into(), "supermercado".into(), "otro".into(), false).unwrap();
+        assert!(active.matches("COMPRA supermercado del barrio"));
+        assert!(!inactive.matches("compra supermercado"));
     }
 }

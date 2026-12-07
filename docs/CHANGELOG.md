@@ -4,6 +4,24 @@ Este archivo se actualiza en cada cambio funcional, técnico o de seguridad.
 
 ## Sin publicar
 
+### Documentación — 2026-10-31
+
+- Añadidas la especificación de producto, las convenciones de código y las instrucciones para agentes. Reutilizan la documentación existente de arquitectura, seguridad, persistencia y diseño, sin introducir herramientas ni dependencias.
+
+### Añadido — 2026-10-29
+
+- Reglas de categorización locales implementadas por capas DDD: `CategoryRule` en dominio, caso de uso de propuesta, repositorio en infraestructura y migración SQLCipher 4. Las reglas se guardan cifradas y no requieren red, servicios ni dependencias de servidor.
+- La interfaz permite crear y consultar reglas. Al guardar un movimiento con la categoría vacía, propone la primera regla activa que coincide con la descripción; una categoría escrita manualmente siempre prevalece.
+- Las reglas se enumeran y se pueden activar o desactivar desde «Planificar». El estado se actualiza mediante un caso de uso separado y queda cifrado en SQLCipher.
+- Nuevas pruebas para coincidencia sin distinguir mayúsculas, regla inactiva, prioridad de la primera coincidencia y persistencia tras reapertura cifrada. La suite suma 24 pruebas correctas.
+- Importador CSV local: exige seis columnas documentadas, presenta filas válidas, errores y duplicados antes de pedir confirmación. La escritura del lote se ejecuta en una transacción SQLCipher, por lo que un fallo no deja importaciones parciales.
+- Conciliación local por movimiento con migración SQLCipher 5; puede marcarse o deshacerse desde la lista y muestra los totales conciliados y pendientes de la cuenta/mes visible.
+- Búsqueda local por texto, cuenta y categoría; beneficiarios derivados de descripciones ya desbloqueadas, sin almacenar ni enviar datos adicionales.
+- Exportación CSV explícita a una ruta elegida, que rechaza sobrescribir ficheros existentes.
+- Cobertura ampliada: una importación SQLCipher con fallo deliberado revierte todo el lote; los movimientos importados y sus conciliaciones sobreviven una reapertura cifrada. Se comprueban filtros combinados y vacíos, totales de periodo y escape CSV con céntimos exactos.
+- El menú lateral deja de ser decorativo: cada sección es interactiva, muestra la sección activa y abre la función local correspondiente. Suscripciones, presupuestos, cuentas y cartera exigen desbloquear la base antes de abrirse.
+- La ventana se inicia maximizada para usar el área útil del monitor sin entrar en pantalla completa. El tamaño preferido pasa a 1280×800 y el mínimo a 960×680 para evitar recortes en ventanas restauradas.
+
 ### Corregido — 2026-10-18
 
 - Los importes con céntimos de 1 a 9 se mostraban sin cero a la izquierda (`12,5 €` en lugar de `12,05 €`) y, al editar un movimiento, el campo se rellenaba con `12,5`, que se leía como 12,50 y cambiaba el importe al guardar. `money` y `money_input` rellenan ahora los céntimos a dos dígitos y `money_input` conserva el signo de los importes negativos.
